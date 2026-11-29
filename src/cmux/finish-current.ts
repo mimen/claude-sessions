@@ -49,6 +49,11 @@ export type FinishSessionOutcome =
     readonly close: CloseSessionWorkspaceOutcome;
   };
 
+export type RecordFinishOutcome =
+  | { readonly status: "invalid-session"; readonly error: Error }
+  | { readonly status: "lifecycle-failed"; readonly error: Error }
+  | { readonly status: "recorded"; readonly sessionId: string; readonly enrichmentWarning: string | null };
+
 interface ParsedCurrentArgs {
   readonly lifecycle: FinishLifecycle;
   readonly mutate: boolean;
@@ -137,6 +142,28 @@ function productionCurrentDependencies(): FinishCurrentDependencies {
   };
 }
 
+/** Validate, record the lifecycle, and launch detached enrichment. Touches no workspace. */
+export function recordFinishLifecycle(
+  sessionId: string,
+  lifecycle: FinishLifecycle,
+  deps: Pick<FinishSessionDependencies, "recordLifecycle" | "launchEnrichment"> = productionSessionDependencies(),
+): RecordFinishOutcome {
+  const explicit = explicitSessionId(sessionId);
+  if (!explicit.ok) return { status: "invalid-session", error: explicit.error };
+
+  const recorded = deps.recordLifecycle(explicit.value, lifecycle);
+  if (!recorded.ok) return { status: "lifecycle-failed", error: recorded.error };
+
+  const launched = deps.launchEnrichment(explicit.value);
+  return {
+    status: "recorded",
+    sessionId: explicit.value,
+    enrichmentWarning: launched.ok
+      ? null
+      : `${launched.error.message}; ccs enrich --sweep can retry`,
+  };
+}
+
 /** Ordered lifecycle primitive: validate, ensure row, record, launch detached enrichment, safe close. */
 export async function finishSession(
   sessionId: string,
@@ -158,20 +185,15 @@ export async function finishSession(
     };
   }
 
-  const recorded = deps.recordLifecycle(explicit.value, lifecycle);
-  if (!recorded.ok) return { status: "lifecycle-failed", error: recorded.error };
-
-  const launched = deps.launchEnrichment(explicit.value);
-  const enrichmentWarning = launched.ok
-    ? null
-    : `${launched.error.message}; continuing close because ccs enrich --sweep can retry`;
+  const recorded = recordFinishLifecycle(explicit.value, lifecycle, deps);
+  if (recorded.status !== "recorded") return recorded;
 
   return {
     status: "close-result",
     sessionId: explicit.value,
     lifecycle,
     lifecycleRecorded: true,
-    enrichmentWarning,
+    enrichmentWarning: recorded.enrichmentWarning && `${recorded.enrichmentWarning}; continuing close`,
     close: await deps.closeSessionWorkspace(explicit.value, true),
   };
 }

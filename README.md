@@ -157,9 +157,8 @@ conversation, where filing the work is one command away.
 | command | what it does |
 |---------|--------------|
 | `/ccs:new <initial prompt>` | choose a registered launch location conversationally and create one fresh CCS-managed session |
-| `/ccs:save` | save the session for later, launch detached enrichment, then safely close its workspace |
-| `/ccs:complete` | mark the session Done, launch detached enrichment, then safely close its workspace |
-| `/ccs:close-workspace` | close only the current session's sole-surface workspace after exact identity checks |
+| `/ccs:save` | save the session for later and launch detached enrichment (`ccs session save .`) |
+| `/ccs:complete` | mark the session Done and launch detached enrichment (`ccs session complete .`) |
 | `/ccs:unsave` | move a Saved session back to Active without resuming it |
 | `/ccs:title <words>` | set an explicit title verbatim and sync the cmux tab |
 | `/ccs:suggest-title` | generate a title from what the session actually became |

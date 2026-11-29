@@ -1,8 +1,8 @@
 {
   "name": "ccs",
   "displayName": "ccs session hygiene",
-  "version": "0.5.0",
-  "description": "Slash commands for routed CCS session starts plus safe close, Saved and Done lifecycle, title, tag, and catalogue hygiene.",
+  "version": "0.6.0",
+  "description": "Slash commands for routed CCS session starts plus Saved and Done lifecycle, title, tag, and catalogue hygiene.",
   "author": {
     "name": "Milad Imen",
     "url": "https://github.com/mimen"

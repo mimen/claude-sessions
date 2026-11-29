@@ -31,11 +31,7 @@ import { newSession, preflightNewSession } from "../resume/new-session.ts";
 import { destroyCommand, incognitoCommand } from "./destroy-command.ts";
 import { pushCmuxRename } from "../cmux/liveness.ts";
 import { getAllCategoryAssignments, resolveEffectiveCategory } from "../categories/assignment.ts";
-import {
-  finishSession,
-  type FinishSessionDependencies,
-  type FinishSessionOutcome,
-} from "../cmux/finish-current.ts";
+import { recordFinishLifecycle, type RecordFinishOutcome } from "../cmux/finish-current.ts";
 
 function now(): string {
   return new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -66,12 +62,7 @@ function resolveSessionId(sIdOrDot: string | undefined): string | null {
 }
 
 export interface SessionCommandDependencies {
-  readonly finishSession?: (
-    sessionId: string,
-    lifecycle: "complete" | "save",
-    mutate: boolean,
-    dependencies?: FinishSessionDependencies,
-  ) => Promise<FinishSessionOutcome>;
+  readonly recordFinish?: (sessionId: string, lifecycle: "complete" | "save") => RecordFinishOutcome;
 }
 
 export async function sessionCommand(
@@ -480,30 +471,12 @@ async function doFinishLifecycle(
     console.error("ccs session: missing <session-id>");
     return 1;
   }
-  const runFinish = dependencies.finishSession ?? finishSession;
-  const outcome = await runFinish(sid, lifecycle, true);
-  if (outcome.status === "invalid-session") {
+  const outcome = (dependencies.recordFinish ?? recordFinishLifecycle)(sid, lifecycle);
+  if (outcome.status !== "recorded") {
     console.error(`ccs session: ${outcome.error.message}`);
-    return 1;
-  }
-  if (outcome.status === "lifecycle-failed") {
-    console.error(`ccs session: ${outcome.error.message}`);
-    return 1;
-  }
-  if (!outcome.lifecycleRecorded) {
-    console.error("ccs session: lifecycle was not recorded");
     return 1;
   }
   if (outcome.enrichmentWarning) console.error(`ccs session: warning: ${outcome.enrichmentWarning}`);
-  if (outcome.close.status === "refused") {
-    if (outcome.close.reason !== "session-not-live" || outcome.close.phase !== "preflight") {
-      console.error(`ccs session: lifecycle recorded, but workspace close refused (${outcome.close.reason})`);
-      return 1;
-    }
-  } else if (outcome.close.status === "close-failed") {
-    console.error("ccs session: lifecycle recorded, but workspace close failed");
-    return 1;
-  }
   console.log(JSON.stringify({
     status: "OK",
     session_id: sid,

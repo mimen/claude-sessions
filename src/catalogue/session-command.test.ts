@@ -444,52 +444,22 @@ describe("session title", () => {
 });
 
 describe("session lifecycle", () => {
-  test("complete uses the ordered finish primitive", async () => {
-    await withRoot(async () => {
-      const calls: string[] = [];
-      const sid = "33333333-3333-4333-8333-333333333333";
-      const rc = await sessionCommand(["complete", sid], {
-        finishSession: async (sessionId, lifecycle, mutate) => {
-          calls.push(`${sessionId}:${lifecycle}:${mutate}`);
-          return {
-            status: "close-result",
-            sessionId,
-            lifecycle,
-            lifecycleRecorded: true,
-            enrichmentWarning: null,
-            close: { status: "closed", identity: { sessionId, workspaceId: "workspace-id", surfaceId: "surface-id" } },
-          };
-        },
-      });
-      expect(rc).toBe(0);
-      expect(calls).toEqual([`${sid}:complete:true`]);
-    });
-  });
-
-  test("save uses the ordered finish primitive so open work is closed", async () => {
-    await withRoot(async (root) => {
-      seedSession(root, "44444444-4444-4444-8444-444444444444");
-      const calls: string[] = [];
-      const rc = await sessionCommand(
-        ["save", "44444444-4444-4444-8444-444444444444"],
-        {
-          finishSession: async (sessionId, lifecycle, mutate) => {
-            calls.push(`${sessionId}:${lifecycle}:${mutate}`);
-            return {
-              status: "close-result",
-              sessionId,
-              lifecycle,
-              lifecycleRecorded: true,
-              enrichmentWarning: null,
-              close: { status: "closed", identity: { sessionId, workspaceId: "workspace-id", surfaceId: "surface-id" } },
-            };
+  for (const lifecycle of ["complete", "save"] as const) {
+    test(`${lifecycle} records lifecycle and enrichment without a workspace close`, async () => {
+      await withRoot(async () => {
+        const calls: string[] = [];
+        const sid = "33333333-3333-4333-8333-333333333333";
+        const rc = await sessionCommand([lifecycle, sid], {
+          recordFinish: (sessionId, recorded) => {
+            calls.push(`${sessionId}:${recorded}`);
+            return { status: "recorded", sessionId, enrichmentWarning: null };
           },
-        },
-      );
-      expect(rc).toBe(0);
-      expect(calls).toEqual(["44444444-4444-4444-8444-444444444444:save:true"]);
+        });
+        expect(rc).toBe(0);
+        expect(calls).toEqual([`${sid}:${lifecycle}`]);
+      });
     });
-  });
+  }
 
   // Regression: `ccs session complete <bogus-id>` used to silently create an
   // empty phantom row via ensureRow(). It should refuse with a "no such session"

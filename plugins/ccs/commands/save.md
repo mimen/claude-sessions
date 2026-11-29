@@ -1,5 +1,5 @@
 ---
-description: Save the current session for later, enrich it immediately, then safely close its cmux workspace
+description: Save the current session for later and enrich it immediately
 allowed-tools: Bash(ccs:*)
 ---
 
@@ -8,13 +8,11 @@ allowed-tools: Bash(ccs:*)
 Saved sessions leave the active working set but remain preserved and resumable. Resuming the
 session automatically returns it to Active.
 
-State one concise line that the session is being saved and the workspace is closing. Then, as
-your only tool call and final action, run this foreground command:
+Run this command, then report the resulting lifecycle in one line:
 
 ```sh
-ccs finish-current save --do
+ccs session save .
 ```
 
-Do not invoke another tool or produce a follow-up message. The command records lifecycle before
-launching detached enrichment, then delegates the destructive step to CCS's fresh stable-UUID
-workspace checks. A structured refusal is authoritative; never close through cmux directly.
+The command records the lifecycle, then launches detached enrichment. It does not close any
+terminal or workspace.
