@@ -903,6 +903,54 @@ describe("createSidebarSource lifecycle", () => {
     }
   });
 
+  test("an unreadable cmux bridge does not report the workspace left open", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ccs-sidebar-retire-no-bridge-"));
+    const dbPath = join(directory, "catalogue.db");
+    const events: string[] = [];
+    try {
+      const setup = openCatalogue(dbPath);
+      setup.query(
+        "INSERT INTO catalogue (session_id, resume_id) VALUES ($sessionId, $resumeId)",
+      ).run({ $sessionId: CANONICAL_SESSION_ID, $resumeId: RESUME_SESSION_ID });
+      setup.close();
+
+      const source = createSidebarSource(sourceOptions({
+        cataloguePath: dbPath,
+        indexedSessions: () => [indexed({
+          sessionId: CANONICAL_SESSION_ID,
+          resumeId: RESUME_SESSION_ID,
+        })],
+        readBridge: async () => {
+          events.push("bridge");
+          return retireBridge(false);
+        },
+        launchEnrichment: (sessionId) => {
+          events.push(`enrich:${sessionId}`);
+          return { ok: true, value: { logPath: `/runtime/enrich/${sessionId}.log` } };
+        },
+        closeCmuxWorkspace: () => {
+          events.push("close");
+          return true;
+        },
+      }));
+
+      await expect(source.retire(CANONICAL_SESSION_ID, "complete")).resolves.toEqual({
+        status: "ok",
+        lifecycle: "completed",
+      });
+      expect(events).toEqual([`enrich:${CANONICAL_SESSION_ID}`, "bridge"]);
+
+      const check = openCatalogue(dbPath);
+      try {
+        expect(getRow(check, CANONICAL_SESSION_ID)?.completed).toBeTrue();
+      } finally {
+        check.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test("uncomplete remains lifecycle-only", async () => {
     const directory = mkdtempSync(join(tmpdir(), "ccs-sidebar-uncomplete-"));
     const dbPath = join(directory, "catalogue.db");

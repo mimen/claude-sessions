@@ -1393,10 +1393,15 @@ export function createSidebarSource(options: SidebarSourceOptions = {}): Sidebar
 
           const lifecycleOutcome = recorded.outcome;
           if (finished.close.status === "closed") return lifecycleOutcome;
+          // No live workspace: the session was not in cmux, or cmux itself is gone.
+          // Either way nothing stayed open, so Done/Save is just the lifecycle write.
           if (
             finished.close.status === "refused"
-            && finished.close.reason === "session-not-live"
             && finished.close.phase === "preflight"
+            && (
+              finished.close.reason === "session-not-live"
+              || finished.close.reason === "bridge-unreadable"
+            )
           ) {
             return lifecycleOutcome;
           }
