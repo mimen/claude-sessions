@@ -70,7 +70,19 @@ type liveLocation struct {
 	WorkspaceRef string
 }
 
+// loadLiveSessions adds Claude Code's own session markers to the cmux locations,
+// so a running session reads as open without cmux, which is retired.
 func loadLiveSessions(home string) (map[string]liveSession, error) {
+	live, err := loadCmuxSessions(home)
+	for id := range SampleProcStats(home) {
+		if _, ok := live[id]; !ok {
+			live[id] = liveSession{SessionID: id}
+		}
+	}
+	return live, err
+}
+
+func loadCmuxSessions(home string) (map[string]liveSession, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "cmux", "tree", "--all", "--json", "--id-format", "both")

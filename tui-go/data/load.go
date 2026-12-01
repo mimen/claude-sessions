@@ -49,7 +49,6 @@ func Load(options LoadOptions) (Snapshot, error) {
 	live, err := loadLiveSessions(home)
 	if err != nil {
 		warnings = append(warnings, err.Error())
-		live = map[string]liveSession{}
 	}
 	roleKinds := loadRoleKinds(home)
 	tasks := loadTaskSummaries(home)
