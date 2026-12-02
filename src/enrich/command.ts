@@ -291,13 +291,16 @@ async function runOne(
  * An ambiguous prefix is refused rather than guessed — enrichment writes to whichever session it
  * picks, so silently choosing one of two candidates would corrupt a row the user never named.
  */
-function resolveIndexedSession(index: ReturnType<typeof openIndex>, id: string): Result<SessionRow> {
+export function resolveIndexedSession(index: ReturnType<typeof openIndex>, id: string): Result<SessionRow> {
   const exact = sessionById(index, id);
   if (exact) return ok(exact);
 
+  // `_` and `%` are LIKE wildcards. A token such as `abcdef0_` is not a prefix of
+  // `abcdef01-…`, but unescaped it matches that one row and enrich writes it.
+  const likePrefix = `${id.replace(/[\\%_]/g, "\\$&")}%`;
   const matches = index
-    .query("SELECT session_id FROM sessions WHERE session_id LIKE $prefix LIMIT 5")
-    .all({ $prefix: `${id}%` }) as { session_id: string }[];
+    .query("SELECT session_id FROM sessions WHERE session_id LIKE $prefix ESCAPE '\\' LIMIT 5")
+    .all({ $prefix: likePrefix }) as { session_id: string }[];
   if (matches.length === 1) {
     const row = sessionById(index, matches[0]!.session_id);
     if (row) return ok(row);

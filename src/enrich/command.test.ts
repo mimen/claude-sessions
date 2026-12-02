@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { parseEnrichArgs } from "./command.ts";
+import { openIndex } from "../index/schema.ts";
+import { parseEnrichArgs, resolveIndexedSession } from "./command.ts";
 
 describe("parseEnrichArgs", () => {
   test("keeps flag values separate from an explicit session id", () => {
@@ -43,5 +44,43 @@ describe("parseEnrichArgs", () => {
     expect(parseEnrichArgs(["session-id", "--sweep"]).ok).toBe(false);
     expect(parseEnrichArgs(["--list", "--concurrency", "2"]).ok).toBe(false);
     expect(parseEnrichArgs(["session-id", "--include-automation"]).ok).toBe(false);
+  });
+});
+
+describe("resolveIndexedSession", () => {
+  const sessionA = "abcdef01-1111-4111-8111-111111111111";
+
+  function indexWith(ids: string[]) {
+    const db = openIndex(":memory:");
+    for (const sessionId of ids) {
+      db.query(
+        `INSERT INTO sessions (
+           session_id, host, path, cwd, project_root, project_name, fallback_label,
+           file_mtime, file_size, resume_id
+         ) VALUES ($id, 'test', $path, '/repo', '/repo', 'repo', 'fixture', 0, 0, $id)`,
+      ).run({ $id: sessionId, $path: `/store/${sessionId}.jsonl` });
+    }
+    return db;
+  }
+
+  test("a LIKE wildcard is not a prefix of the one session it happens to match", () => {
+    const index = indexWith([sessionA]);
+    try {
+      const resolved = resolveIndexedSession(index, "abcdef0_");
+      expect(resolved.ok).toBe(false);
+    } finally {
+      index.close();
+    }
+  });
+
+  test("a real unique prefix still resolves", () => {
+    const index = indexWith([sessionA, "abcdef02-2222-4222-8222-222222222222"]);
+    try {
+      const resolved = resolveIndexedSession(index, "abcdef01");
+      expect(resolved.ok).toBe(true);
+      if (resolved.ok) expect(resolved.value.sessionId).toBe(sessionA);
+    } finally {
+      index.close();
+    }
   });
 });
