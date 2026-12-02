@@ -27,7 +27,10 @@ import {
   type UnixHttpResponse,
 } from "./transport.ts";
 
-const START_TIMEOUT_MS = 5_000;
+// A cold daemon can wait out scutil (3s) and two SQLite busy_timeouts (5s each) on catalogue.db
+// and index.db before it listens. The window must outlast that, or a writer holding index.db
+// for a few seconds turns a slow start into a failure.
+const START_TIMEOUT_MS = 20_000;
 
 function catalogueRefreshTimeoutMs(): number {
   const raw = process.env.CCS_CATALOGUE_REFRESH_TIMEOUT_MS;
