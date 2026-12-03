@@ -4,8 +4,8 @@ import { Database } from "bun:sqlite";
 // v7 recomputed cached physical cost rows after GPT gateway model pricing was introduced; v8 adds
 // shadow paths; v9 persists transcript model ids; v10 adds catalogue authority freshness state;
 // v11 adds the last model id; v12 invalidates unchanged rows so v11's additive column is actually
-// backfilled on the next incremental reindex.
-export const SCHEMA_VERSION = 12;
+// backfilled on the next incremental reindex; v13 keys each FTS row's rowid to its sessions rowid.
+export const SCHEMA_VERSION = 13;
 
 /**
  * Open (creating if needed) the Index and ensure its schema is current. Additive migrations
@@ -57,6 +57,16 @@ export function openIndex(dbPath: string): Database {
       // Mark rows stale once; reindex reparses them while preserving titler-owned columns.
       if (current < 12) {
         db.exec("UPDATE sessions SET file_mtime = -1;");
+      }
+      // v13: FTS writers address rows by rowid = sessions.rowid; rebuild so existing rows match.
+      if (current < 13) {
+        db.exec("DROP TABLE sessions_fts;");
+        createFtsSchema(db);
+        db.exec(`
+          INSERT INTO sessions_fts (rowid, session_id, title, skeleton)
+          SELECT rowid, session_id, COALESCE(native_title, codex_title, fallback_label), skeleton
+          FROM sessions;
+        `);
       }
     } else {
       // v6 cost accounting changed in v7, so its cache is stale even when its columns happen
@@ -145,7 +155,12 @@ function createSchema(db: Database): void {
   db.exec("CREATE INDEX idx_sessions_subagent ON sessions(is_subagent);");
   db.exec("CREATE INDEX idx_sessions_parent ON sessions(parent_session_id);");
   db.exec("CREATE INDEX idx_sessions_project ON sessions(project_root);");
-  // Standalone FTS over the resolved title + skeleton; kept in sync on upsert.
+  createFtsSchema(db);
+  createSourceStatusSchema(db);
+}
+
+/** Standalone FTS over the resolved title + skeleton; rowid = sessions.rowid, kept in sync on upsert. */
+function createFtsSchema(db: Database): void {
   db.exec(`
     CREATE VIRTUAL TABLE sessions_fts USING fts5(
       session_id UNINDEXED,
@@ -153,7 +168,6 @@ function createSchema(db: Database): void {
       skeleton
     );
   `);
-  createSourceStatusSchema(db);
 }
 
 function createSourceStatusSchema(db: Database): void {

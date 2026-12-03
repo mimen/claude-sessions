@@ -233,9 +233,14 @@ export async function reindexStore(
   const readCodexTitle = db.query(
     "SELECT codex_title AS codexTitle FROM sessions WHERE session_id = $id",
   );
-  const ftsDelete = db.query("DELETE FROM sessions_fts WHERE session_id = $id");
+  // FTS rowid mirrors sessions.rowid (schema v13): session_id is UNINDEXED, so a WHERE on it scans
+  // the whole FTS content table, which held this write lock for 10s+ on a cold page cache.
+  const ftsDelete = db.query(
+    "DELETE FROM sessions_fts WHERE rowid = (SELECT rowid FROM sessions WHERE session_id = $id)",
+  );
   const ftsInsert = db.query(
-    "INSERT INTO sessions_fts (session_id, title, skeleton) VALUES ($id, $title, $skeleton)",
+    `INSERT INTO sessions_fts (rowid, session_id, title, skeleton)
+     SELECT rowid, session_id, $title, $skeleton FROM sessions WHERE session_id = $id`,
   );
 
   const manageTransaction = options.manageTransaction !== false;
@@ -297,8 +302,8 @@ export async function reindexStore(
     const removeRow = db.query("DELETE FROM sessions WHERE session_id = $id");
     for (const sessionId of existing.keys()) {
       if (!seen.has(sessionId)) {
-        removeRow.run({ $id: sessionId });
         ftsDelete.run({ $id: sessionId });
+        removeRow.run({ $id: sessionId });
         stats.removed++;
       }
     }
@@ -357,10 +362,11 @@ export function saveCodexTitle(db: Database, sessionId: string, title: string): 
     ).run({ $id: sessionId, $title: title });
 
     // Resolved FTS title = native (none here, by definition) → codex title.
-    db.query("DELETE FROM sessions_fts WHERE session_id = $id").run({ $id: sessionId });
+    db.query("DELETE FROM sessions_fts WHERE rowid = (SELECT rowid FROM sessions WHERE session_id = $id)")
+      .run({ $id: sessionId });
     db.query(
-      `INSERT INTO sessions_fts (session_id, title, skeleton)
-       SELECT session_id, $title, skeleton FROM sessions WHERE session_id = $id`,
+      `INSERT INTO sessions_fts (rowid, session_id, title, skeleton)
+       SELECT rowid, session_id, $title, skeleton FROM sessions WHERE session_id = $id`,
     ).run({ $id: sessionId, $title: title });
     // Title sorting is part of catalogue protocol v1. Invalidate generation-bound cursors whenever
     // a titler-owned visible value changes, even when the source file itself is unchanged.

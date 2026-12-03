@@ -124,6 +124,37 @@ test("v12 invalidates unchanged v11 rows so reindex backfills last_model", async
 });
 
 
+test("v13 keys FTS rows to sessions rowids so reindex replaces them by rowid", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ccs-index-v13-fts-"));
+  const dbPath = join(root, "index.db");
+  const transcript = join(root, "s.jsonl");
+  writeFileSync(transcript, `${JSON.stringify({ type: "user", cwd: root, message: { content: "updated" } })}\n`);
+
+  const legacy = openIndex(dbPath);
+  legacy.query(`INSERT INTO sessions (
+    session_id, host, path, cwd, project_root, project_name, fallback_label, file_mtime, file_size, skeleton
+  ) VALUES ('s', 'host', $path, $cwd, $cwd, 'repo', 'old label', 1, 1, 'old skeleton')`)
+    .run({ $path: transcript, $cwd: root });
+  legacy.exec("DELETE FROM sessions_fts;");
+  legacy.query("INSERT INTO sessions_fts (rowid, session_id, title, skeleton) VALUES (99, 's', 'old label', 'old skeleton')").run();
+  legacy.exec("PRAGMA user_version = 12;");
+  legacy.close();
+
+  const db = openIndex(dbPath);
+  try {
+    expect(db.query("SELECT f.rowid = s.rowid AS aligned FROM sessions_fts f JOIN sessions s USING (session_id)").all())
+      .toEqual([{ aligned: 1 }]);
+    await reindexStore(db, [{ path: transcript, sessionId: "s", sizeBytes: 2, mtimeMs: 2 }], "host");
+    expect(db.query("SELECT COUNT(*) AS count FROM sessions_fts").get()).toEqual({ count: 1 });
+    expect(search(db, "skeleton")).toEqual([]);
+    await reindexStore(db, [], "host");
+    expect(db.query("SELECT COUNT(*) AS count FROM sessions_fts").get()).toEqual({ count: 0 });
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("openIndex rebuilds incompatible pre-v6 schemas instead of stamping them as current", () => {
   const root = mkdtempSync(join(tmpdir(), "ccs-index-pre-v6-"));
   const dbPath = join(root, "index.db");
