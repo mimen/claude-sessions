@@ -32,7 +32,7 @@ import { readFileSync } from "node:fs";
 import { type Result, err, ok } from "../result.ts";
 import { expandHome } from "../paths.ts";
 
-/** POSIX-portable environment variable names only; matches the cmux transport's own gate. */
+/** POSIX-portable environment variable names only. */
 const ENVIRONMENT_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**

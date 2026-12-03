@@ -66,20 +66,8 @@ describe("Claude shim installation", () => {
     if (!first.ok) return;
     expect(existsSync(first.value.shimPath)).toBe(true);
     expect(statSync(first.value.shimPath).mode & 0o111).not.toBe(0);
-    expect(readFileSync(first.value.shellInitPath, "utf8")).toContain("CMUX_CUSTOM_CLAUDE_PATH");
+    expect(readFileSync(first.value.shellInitPath, "utf8")).toContain(`export PATH='${join(runtime, "bin")}'`);
     expect(readFileSync(zshrc, "utf8")).toContain("# >>> CCS managed Claude launcher >>>");
-
-    const cmuxProbe = Bun.spawnSync([
-      "zsh",
-      "-fc",
-      `export PATH='/usr/bin:/tmp/cmux-cli-shims/surface:/usr/local/bin'; source ${JSON.stringify(first.value.shellInitPath)}; print -r -- "$PATH"`,
-    ]);
-    expect(cmuxProbe.exitCode).toBe(0);
-    expect(new TextDecoder().decode(cmuxProbe.stdout).trim().split(":").slice(0, 3)).toEqual([
-      join(runtime, "bin"),
-      "/usr/bin",
-      "/tmp/cmux-cli-shims/surface",
-    ]);
 
     const plainProbe = Bun.spawnSync([
       "zsh",
@@ -482,10 +470,6 @@ describe("launcher environment materialization", () => {
         ANTHROPIC_AUTH_TOKEN: "wrong-token",
         ANTHROPIC_API_KEY: "wrong-api-key",
       };
-      delete env.CMUX_SURFACE_ID;
-      delete env.CCS_CLAUDE_SHIM_AFTER_CMUX;
-      delete env.CCS_CARRIED_ANTHROPIC_API_KEY;
-      delete env.CCS_CARRIED_ANTHROPIC_BASE_URL;
       const result = Bun.spawnSync([join(runtime, "bin", name), ...extra, "--version"], { env });
       expect(result.exitCode).toBe(0);
       return new TextDecoder().decode(result.stdout);

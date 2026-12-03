@@ -8,50 +8,11 @@ warn() {
   printf 'ccs claude shim: %s\n' "$*" >&2
 }
 
-find_cmux_wrapper() {
-  local candidate="${CCS_CMUX_CLAUDE_WRAPPER_PATH:-}"
-  if [[ -n "$candidate" && -x "$candidate" ]]; then
-    printf '%s' "$candidate"
-    return 0
-  fi
-
-  local entry old_ifs="$IFS"
-  IFS=:
-  for entry in ${PATH:-}; do
-    case "$entry" in
-      */cmux-cli-shims/*)
-        candidate="${entry%/}/claude"
-        if [[ -x "$candidate" && ! "$candidate" -ef "$0" ]]; then
-          IFS="$old_ifs"
-          printf '%s' "$candidate"
-          return 0
-        fi
-        ;;
-    esac
-  done
-  IFS="$old_ifs"
-
-  if [[ -n "${CMUX_BUNDLED_CLI_PATH:-}" ]]; then
-    candidate="${CMUX_BUNDLED_CLI_PATH%/*}/cmux-claude-wrapper"
-    if [[ -x "$candidate" ]]; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  fi
-  candidate="/Applications/cmux.app/Contents/Resources/bin/cmux-claude-wrapper"
-  if [[ -x "$candidate" ]]; then
-    printf '%s' "$candidate"
-    return 0
-  fi
-  return 1
-}
-
 # --- launcher selection ----------------------------------------------------------------
-# Resolved before the cmux handoff below, because the generated launcher settings have to
-# travel into cmux on the first pass. CCS_FORCE_HARNESS lets a wrapper name ITSELF, which is what
-# keeps `claudex`/`claude-native` working while they stop defining environment: they are thin
-# shims that set this and exec back through here, and the bounce is still what registers the
-# session. Absent, the materialized default wins.
+# CCS_FORCE_HARNESS lets a wrapper name ITSELF, which is what keeps `claudex`/`claude-native`
+# working while they stop defining environment: they are thin shims that set this and exec back
+# through here, and the bounce is still what registers the session. Absent, the materialized
+# default wins.
 env_spec_dir="${CCS_LAUNCHER_ENV_DIR:-${HOME:-}/.ccs/launcher-env}"
 
 resolve_launcher_name() {
@@ -94,45 +55,6 @@ generated_settings_for_launcher() {
   [[ -r "$file" ]] || return 1
   printf '%s' "$file"
 }
-
-# cmux deliberately clears inherited Claude session identity before it invokes its
-# custom target. Enter cmux once from the PATH-precedent shim so we can preserve the
-# causal parent in a CCS-only variable, then perform registration on the second pass.
-if [[ -n "${CMUX_SURFACE_ID:-}" && -z "${CCS_CLAUDE_SHIM_AFTER_CMUX:-}" ]]; then
-  cmux_wrapper="$(find_cmux_wrapper || true)"
-  if [[ -n "$cmux_wrapper" ]]; then
-    export CCS_LAUNCH_PARENT_SESSION_ID="${CCS_LAUNCH_PARENT_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
-    # cmux clears the inherited Anthropic credential along with that identity, which
-    # silently strips the gateway route a launcher wrapper (claudex) installed one
-    # exec earlier — the session then reaches the gateway with no key, or with cmux's
-    # own OAuth token, and the gateway rejects it. Carry the route across in CCS-only
-    # variables, exactly as the causal parent survives.
-    if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
-      export CCS_CARRIED_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"
-    fi
-    if [[ -n "${ANTHROPIC_BASE_URL:-}" ]]; then
-      export CCS_CARRIED_ANTHROPIC_BASE_URL="$ANTHROPIC_BASE_URL"
-    fi
-    export CCS_CLAUDE_SHIM_AFTER_CMUX=1
-    # cmux injects its own --settings and reads exactly one such flag, so the generated launcher
-    # settings must travel INTO cmux here, where its wrapper deep-merges a caller's --settings
-    # with its hooks. Presented on the second pass instead, they would be dropped as a duplicate.
-    generated_settings=""
-    if generated_settings="$(generated_settings_for_launcher)" && ! caller_declares_settings "$@"; then
-      exec "$cmux_wrapper" --settings "$generated_settings" "$@"
-    fi
-    exec "$cmux_wrapper" "$@"
-  fi
-fi
-
-# Second pass: restore only what cmux actually cleared. A value cmux left in place is
-# the live one and is never overwritten.
-if [[ -n "${CCS_CARRIED_ANTHROPIC_API_KEY:-}" && -z "${ANTHROPIC_API_KEY:-}" ]]; then
-  export ANTHROPIC_API_KEY="$CCS_CARRIED_ANTHROPIC_API_KEY"
-fi
-if [[ -n "${CCS_CARRIED_ANTHROPIC_BASE_URL:-}" && -z "${ANTHROPIC_BASE_URL:-}" ]]; then
-  export ANTHROPIC_BASE_URL="$CCS_CARRIED_ANTHROPIC_BASE_URL"
-fi
 
 raw_link="${CCS_RAW_CLAUDE_PATH:-${HOME:-}/.local/bin/claude}"
 if [[ -z "$raw_link" || ! -x "$raw_link" ]]; then
@@ -234,27 +156,6 @@ apply_launcher_env() {
   done < "$spec"
 }
 
-
-
-# Merge the launcher settings file into an inline --settings JSON value and print the result.
-# Arrays concatenate (both hook sets run), objects merge key by key, and the launcher's scalars
-# win as the newer, more specific declaration. Fails when the value is not inline JSON or node is
-# missing, and the caller then leaves argv alone.
-merge_settings_json() {
-  local base="$1" overlay="$2"
-  [[ "$base" == \{* ]] || return 1
-  command -v node >/dev/null 2>&1 || return 1
-  # When the shim ran first it already handed the file to cmux, whose wrapper merged it into this
-  # JSON; merging again would concatenate the picker rows twice. Any key the overlay sets that the
-  # base already carries means the base is already merged, and the base is returned as is.
-  CCS_BASE="$base" CCS_OVERLAY="$overlay" node -e '
-const fs=require("fs");const isObj=x=>x&&typeof x==="object"&&!Array.isArray(x);
-const merge=(a,b)=>{if(Array.isArray(a)&&Array.isArray(b))return a.concat(b);if(isObj(a)&&isObj(b)){const o={...a};for(const k of Object.keys(b))o[k]=(k in a)?merge(a[k],b[k]):b[k];return o;}return b;};
-const base=JSON.parse(process.env.CCS_BASE),overlay=JSON.parse(fs.readFileSync(process.env.CCS_OVERLAY,"utf8"));
-const already=Object.keys(overlay).some(k=>k in base);
-process.stdout.write(JSON.stringify(already?base:merge(base,overlay)));' 2>/dev/null
-}
-
 # A machine that keeps the Claude OAuth token in a file, not the environment, hands it to Claude
 # on a file descriptor. Claude Code reads CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR at start-up, so the
 # token never reaches the environment its tool subprocesses inherit. The file is reopened on every
@@ -270,46 +171,20 @@ pass_oauth_token_on_fd() {
 exec_raw() {
   # Resolved while CCS_FORCE_HARNESS still names the launcher; the unset below would otherwise
   # make a wrapper launch pick up the default launcher's settings file.
-  local generated_settings="" after_cmux="${CCS_CLAUDE_SHIM_AFTER_CMUX:-}"
+  local generated_settings=""
   generated_settings="$(generated_settings_for_launcher)" || generated_settings=""
   apply_launcher_env
   pass_oauth_token_on_fd
-  unset CCS_CLAUDE_SHIM_AFTER_CMUX CCS_LAUNCH_PARENT_SESSION_ID
+  unset CCS_LAUNCH_PARENT_SESSION_ID
   unset CCS_LAUNCH_CREATOR_KIND CCS_LAUNCH_CREATOR_REF
   unset CCS_CREATOR_KIND CCS_CREATOR_REF
   # The launcher's own environment is now installed; drop the selector so a child that reaches
   # this shim again resolves the default afresh instead of inheriting this session's choice.
   unset CCS_FORCE_HARNESS
-  # The carriers have already been restored to their real names. Drop them so the
-  # credential is not handed to Claude under a second name it does not know to redact.
-  unset CCS_CARRIED_ANTHROPIC_API_KEY CCS_CARRIED_ANTHROPIC_BASE_URL
   # `ccs launcher install` generates one settings file per launcher carrying the models THAT
   # launcher hosts, so `/model` never offers a row this process envelope cannot serve.
   if [[ -n "$generated_settings" ]] && ! caller_declares_settings "$@"; then
     exec "$raw_claude" --settings "$generated_settings" "$@"
-  fi
-  if [[ -n "$generated_settings" && -n "$after_cmux" ]]; then
-    # cmux ran first (its PATH shim precedes ours inside a cmux surface) and already placed its
-    # own --settings JSON. Claude Code keeps exactly one such flag, so the launcher's settings
-    # are folded into that JSON here instead of being added as a second, dropped flag.
-    local rebuilt=() arg value merged i=0 done_merge=0
-    local -a argv=("$@")
-    while (( i < ${#argv[@]} )); do
-      arg="${argv[$i]}"
-      if [[ "$arg" == "--" ]]; then rebuilt+=("${argv[@]:$i}"); break; fi
-      if (( done_merge == 0 )) && [[ "$arg" == "--settings" || "$arg" == --settings=* ]]; then
-        if [[ "$arg" == "--settings" ]]; then value="${argv[$((i + 1))]}"; i=$((i + 1)); else value="${arg#--settings=}"; fi
-        if merged="$(merge_settings_json "$value" "$generated_settings")" && [[ -n "$merged" ]]; then
-          rebuilt+=("--settings" "$merged"); done_merge=1
-        else
-          rebuilt+=("--settings" "$value")
-        fi
-      else
-        rebuilt+=("$arg")
-      fi
-      i=$((i + 1))
-    done
-    if (( done_merge == 1 )); then exec "$raw_claude" "${rebuilt[@]}"; fi
   fi
   exec "$raw_claude" "$@"
 }
@@ -471,7 +346,7 @@ fi
 nested_parent="${CCS_LAUNCH_PARENT_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
 if [[ -z "$session_id" ]]; then
   if [[ -n "$nested_parent" ]]; then
-    warn "nested persistent launch requires 'ccs delegate' or 'ccs session new --child-of .'"
+    warn "nested persistent launch requires 'ccs session new --child-of .'"
     exit 2
   fi
   if ! command -v uuidgen >/dev/null 2>&1; then
