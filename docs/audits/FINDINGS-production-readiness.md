@@ -94,7 +94,7 @@ current truth (ADR-0054 wins; the scrub was retired for the detached path).
 32. Claim "0.64.10→0.64.17 is additive, bridge unchanged" — CONTRADICTED: ADR-0054 shows the
     app-state file stopped recording agent.sessionId; the bridge DID have to change. The miner
     read an earlier (pre-fix) session. Current truth = ADR-0054.
-33. spawn-verify.sh proves 4/4 spawn isolation (check this script still exists/passes).
+33. spawn-verify.sh proved 4/4 spawn isolation. Script deleted 2026-12-03 as unused (it hardcoded a dead surface UUID).
 34. SessionStart hook rebinds surface on resume (self-heal).
 35. Phase machine states tracked in catalogue `phase`; vocab shared renderTab+statusline.
 
