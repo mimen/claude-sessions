@@ -9,7 +9,7 @@
  *     re-arm — belt-and-suspenders for a bare `claude --resume` that bypassed ccs.
  *
  * Fail-open (ADR-0035): a malformed payload never throws; the session always proceeds. An
- * unregistered / un-armed session is reported `degraded` so the TUI can surface it.
+ * unregistered / un-armed session is reported `degraded` so a reader can surface it.
  */
 import type { Database } from "bun:sqlite";
 import { getRow } from "../catalogue/db-queries.ts";

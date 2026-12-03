@@ -978,7 +978,7 @@ import type { RoleDef } from "../catalogue/db-schema.ts";
 
 const loopDef: RoleDef = {
   role: "control", cluster: "pr-watch", kind: "loop", workUnit: "none", homeDir: "/tmp",
-  resumeCommand: "/loop 15m /pr-watch-control", stageSchema: null, pinOnResume: false, color: null, model: null, permissionMode: null, manifestError: null, skills: [], commands: [], hooks: [], updatedAt: null,
+  resumeCommand: "/loop 15m /pr-watch-control", stageSchema: null, color: null, model: null, permissionMode: null, manifestError: null, skills: [], commands: [], hooks: [], updatedAt: null,
 };
 
 test("writeSessionMetadata: --role without --cluster inherits cluster from role registry + mints identity", () => {
@@ -1039,7 +1039,7 @@ test("validateSpawn: standalone role (no cluster in role def, no --cluster arg) 
   // Rejection prevents latent data-integrity issues.
   const standaloneRoleDef: RoleDef = {
     role: "debug", kind: "session", cluster: null, workUnit: null, homeDir: "/tmp",
-    resumeCommand: null, stageSchema: null, pinOnResume: false, color: null, model: null, permissionMode: null, manifestError: null, skills: [], commands: [], hooks: [], updatedAt: null,
+    resumeCommand: null, stageSchema: null, color: null, model: null, permissionMode: null, manifestError: null, skills: [], commands: [], hooks: [], updatedAt: null,
   };
   const err = validateSpawn({ printId: false, inline: false, role: "debug" }, standaloneRoleDef);
   expect(err).toContain("standalone role");

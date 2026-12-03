@@ -5,7 +5,7 @@ import type { RoleDef } from "../catalogue/db-schema.ts";
 function role(over: Partial<RoleDef>): RoleDef {
   return {
     role: "r", cluster: null, kind: "session", workUnit: null, homeDir: "/roles/r",
-    resumeCommand: null, stageSchema: null, pinOnResume: false, color: null, model: null, permissionMode: null, manifestError: null, skills: [], commands: [], hooks: [], updatedAt: null, ...over,
+    resumeCommand: null, stageSchema: null, color: null, model: null, permissionMode: null, manifestError: null, skills: [], commands: [], hooks: [], updatedAt: null, ...over,
   };
 }
 

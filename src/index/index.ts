@@ -120,7 +120,7 @@ const SELECT_COLS = `
 
 /**
  * Incrementally refresh the Index from the Store. Only Session files whose mtime/size
- * changed are re-parsed; titler-owned columns (codex_title, attempts, title_msg_count)
+ * changed are re-parsed; the stored codex-title columns (codex_title, attempts, title_msg_count)
  * are preserved across re-parses. Rows for vanished files are removed.
  */
 export async function reindexStore(
@@ -469,11 +469,11 @@ export function listByRecency(db: Database, includeSubagents = false): SessionRo
   );
 }
 
-/** Session IDs whose title or skeleton match an FTS query (for content search in the TUI). */
+/** Session IDs whose title or skeleton match an FTS query. */
 export function ftsMatchIds(db: Database, query: string): Set<string> {
   const trimmed = query.trim();
   if (!trimmed) return new Set();
-  // FTS5 can throw on syntactically odd queries; a search keystroke must never crash the TUI.
+  // FTS5 can throw on syntactically odd queries; a malformed query must never crash the caller.
   try {
     const rows = db
       .query("SELECT session_id FROM sessions_fts WHERE sessions_fts MATCH $q")

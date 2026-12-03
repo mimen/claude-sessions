@@ -1,4 +1,4 @@
-/** A cmux sidebar pill the tool paints as-is. Vocabulary is cluster-defined. */
+/** A board pill rendered as-is. Vocabulary is cluster-defined. */
 export interface Pill {
   key: string;
   label: string;

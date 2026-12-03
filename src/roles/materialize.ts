@@ -3,7 +3,7 @@
  *
  * ADR-0074: per-role skills + commands are NO LONGER materialized into ~/.claude — they're
  * discovered PROJECT-LEVEL from the role's cwd/.claude/ by Claude Code. Only GLOBAL hooks +
- * statusline remain user-level (they fire everywhere, self-filter by role, and MUST be in
+ * remain user-level (they fire everywhere, self-filter by role, and MUST be in
  * ~/.claude/settings.json to be seen by all sessions).
  *
  * `desiredLinksForRoles` is retained for test compatibility but returns empty — role skills/
@@ -41,7 +41,7 @@ export interface ReconcilePlan {
  * ADR-0074: per-role skills + commands are NO LONGER materialized into ~/.claude — they're
  * discovered project-level from the role's cwd/.claude/. This function now returns EMPTY
  * (retained for test compatibility + to drive the prune of any existing ccs-managed symlinks
- * from prior runs). Only GLOBAL hooks + statusline remain materialized into ~/.claude.
+ * from prior runs). Only GLOBAL hooks remain materialized into ~/.claude.
  */
 export function desiredLinksForRoles(roles: RoleDef[], claudeDir: string): DesiredLink[] {
   return []; // ADR-0074: no per-role skills/commands in ~/.claude — project-level discovery

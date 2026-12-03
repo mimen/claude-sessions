@@ -28,9 +28,6 @@ Usage:
   ccs skills category <name> <category>     Set the skill's single curated category
   ccs skills category <name> --clear        Clear it
 
-Bare \`ccs skills\` on a terminal opens the interactive TUI (skills mode); piped output
-or any flag/subcommand gives this plain table instead.
-
 Columns — three different ways a skill gets used:
   INVOKED   Claude ran the skill (Skill tool call mid-conversation)
   SLASH     fired as a /command — by you, or by a loop re-prompting itself

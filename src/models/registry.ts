@@ -338,7 +338,7 @@ let warnedUnreadable = false;
 
 /**
  * The registry for a DISPLAY path: prices, colours, badges. Null when the file cannot be read,
- * so a TUI listing renders unpriced rows instead of refusing to open. Warned once per process,
+ * so a listing renders unpriced rows instead of refusing to open. Warned once per process,
  * because the alternative is one stderr line per session in a list of four hundred.
  */
 export function displayModelRegistry(): ModelRegistry | null {

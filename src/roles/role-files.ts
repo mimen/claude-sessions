@@ -36,11 +36,7 @@ interface RoleToml {
   topology?: string;
   /** ADR-0064 [stage] schema block: `values = [...]`, `monotonic = true`. */
   stage?: { values?: unknown; monotonic?: unknown };
-  /** Pin this role's cmux workspace on resume-cluster (core singletons pin to the top of the
-   * sidebar; fleet workers leave it unset). Default false. */
-  pin_on_resume?: unknown;
-  /** Role accent color as `#RRGGBB` hex — ONE source of truth for both the ccs TUI role column
-   * and the cmux tab color (so they render identical bytes). Malformed → treated as absent. */
+  /** Role accent color as `#RRGGBB` hex. Malformed → treated as absent. */
   color?: unknown;
   /** Optional canonical model ID. Launcher/provider routing is derived by ccs. */
   model?: unknown;
@@ -96,7 +92,6 @@ export function readRoleDir(dir: string, role: string, cluster: string | null): 
     homeDir: dir, // computed at load — the portability breaker (stored absolute path) is gone
     resumeCommand: toml.resume_command ?? null,
     stageSchema,
-    pinOnResume: toml.pin_on_resume === true,
     color: typeof toml.color === "string" && /^#[0-9a-fA-F]{6}$/.test(toml.color) ? toml.color : null,
     model,
     permissionMode,
@@ -213,7 +208,7 @@ function _resolveRole(role: string, cluster: string | null | undefined, configRo
 /** Every role across every cluster + standalone, as a name→RoleDef map. NOTE (ADR-D3): keyed by
  * role NAME alone, so two clusters with a role of the same name collide — the alphabetical-first
  * cluster's role wins. Callers that need the full list without deduplication use `allRolesFlat`
- * below. The name-keyed variant is preserved for callers (tui/theme, sync-roles) that only need
+ * below. The name-keyed variant is preserved for callers (sync-roles) that only need
  * one entry per name and can tolerate the collision on the current single-cluster machine. */
 export function allRolesFromFiles(configRoot = ccsConfigRoot()): Map<string, RoleDef> {
   const out = new Map<string, RoleDef>();

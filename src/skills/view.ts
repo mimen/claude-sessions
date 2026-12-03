@@ -3,7 +3,7 @@ import type { SkillRecord } from "./scan.ts";
 import type { UsageTotals } from "./db.ts";
 
 /**
- * Pure view logic for the skills TUI: home labels, activity buckets, drift detection,
+ * Pure view logic for `ccs skills`: home labels, activity buckets, drift detection,
  * search filtering, and the section/item builder for every view mode.
  */
 

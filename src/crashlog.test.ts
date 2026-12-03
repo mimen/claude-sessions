@@ -52,35 +52,34 @@ describe("summarizeArgv", () => {
   test("does not mistake arbitrary positional values for structural subcommands", () => {
     expect(summarizeArgv(["rename", "top-secret-title"])).toMatchObject({ command: "rename", subcommand: null });
     expect(summarizeArgv(["status", "private status"])).toMatchObject({ command: "status", subcommand: null });
-    expect(summarizeArgv(["close-current-workspace", "--do"])).toEqual({
-      command: "close-current-workspace",
+    expect(summarizeArgv(["reindex", "--force"])).toEqual({
+      command: "reindex",
       subcommand: null,
-      flags: "--do",
+      flags: "--force",
       argumentCount: 2,
     });
-    expect(summarizeArgv(["finish-current", "complete", "--do"])).toEqual({
-      command: "finish-current",
+    expect(summarizeArgv(["session", "complete", "--json"])).toEqual({
+      command: "session",
       subcommand: "complete",
-      flags: "--do",
+      flags: "--json",
       argumentCount: 3,
     });
     expect(summarizeArgv(["custom-secret-command", "also-secret"])).toMatchObject({ command: null, subcommand: null });
   });
 });
 
-test("installed fatal handlers restore the terminal and write a redacted correlated crash record", async () => {
+test("installed fatal handlers write a redacted correlated crash record", async () => {
   const root = mkdtempSync(join(tmpdir(), "ccs-crash-handler-"));
   const script = `import { installCrashLog } from "${join(import.meta.dir, "crashlog.ts")}"; installCrashLog(); throw new Error("Authorization: Bearer child-secret");`;
   const child = Bun.spawn([process.execPath, "-e", script], {
     env: { ...process.env, CCS_ROOT: root }, stdout: "pipe", stderr: "pipe",
   });
-  const [code, stdout, stderr] = await Promise.all([
+  const [code, , stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
   expect(code).toBe(1);
-  expect(stdout).toContain("\x1b[?1049l");
   expect(stderr).toContain("ccs crashed");
   const record = JSON.parse(readFileSync(join(root, "crash.log"), "utf8")) as { runId: string; invocation: object | null; error: { stack: string } };
   expect(record.runId).toBeTruthy();
@@ -93,14 +92,14 @@ describe("createCrashReporter", () => {
     const fs = memoryFileSystem();
     const reporter = createCrashReporter({ root: "/logs", runId: () => "run-1", debugEnabled: false, fileSystem: fs });
     reporter.invocation(summarizeArgv(["session", "set", "private-value"]));
-    reporter.breadcrumb("tui.cmux.titles.success", { count: 2 });
+    reporter.breadcrumb("cli.reindex.success", { count: 2 });
     reporter.crash("unhandledRejection", new Error("bounded failure"));
     expect(fs.files.has("/logs/ccs-debug.log")).toBe(false);
     const line = fs.files.get("/logs/crash.log")!;
     const record = JSON.parse(line) as { runId: string; invocation: { command: string; subcommand: string; argumentCount: number }; lastBreadcrumb: { kind: string; at: string; runId: string; event: string; facts: { count: number } } };
     expect(record.runId).toBe("run-1");
     expect(record.invocation).toMatchObject({ command: "session", subcommand: "set", argumentCount: 3 });
-    expect(record.lastBreadcrumb).toEqual({ kind: "breadcrumb", at: expect.any(String), runId: "run-1", event: "tui.cmux.titles.success", facts: { count: 2 } });
+    expect(record.lastBreadcrumb).toEqual({ kind: "breadcrumb", at: expect.any(String), runId: "run-1", event: "cli.reindex.success", facts: { count: 2 } });
   });
 
   test("writes valid JSONL, bounds stack records, and rotates one generation", () => {

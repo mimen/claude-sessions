@@ -14,14 +14,13 @@ export type MergeKind =
   | "set-union" // meta-update: union of field-name sets down the chain
   | "ordered-actions" // start/stop: append action lists, explicit ordering, idempotent
   | "union-deny-wins" // guard: all matching run; any deny beats any allow
-  | "most-specific"; // cmux-paint/statusline/spawn-location: nearest defined level owns it whole
+  | "most-specific"; // spawn-location: nearest defined level owns it whole
 
 /** The CC event (or ccs moment) a type fires on. */
 export type FiresOn =
   | "SessionStart"
   | "Stop"
   | "PreToolUse"
-  | "statusLine" // the settings.json statusLine slot, not a hook event
   | "new-session"; // a ccs moment (pre-row) — spawn-location only
 
 /** A hook type's static declaration. */
@@ -57,14 +56,6 @@ export const HOOK_TYPES: Readonly<Record<string, HookTypeDef>> = {
   "meta-update": {
     type: "meta-update", firesOn: "Stop", merge: "set-union", formats: ["json"], rowResolved: true,
     note: "which ccs metadata fields get refreshed (a set, unioned down the chain)",
-  },
-  "cmux-paint": {
-    type: "cmux-paint", firesOn: "SessionStart", merge: "most-specific", formats: ["json"], rowResolved: true,
-    note: "the whole tab + workspace picture — one owner (most-specific level wins). Painted on BOTH SessionStart (first paint) AND Stop (turn-end refresh, so the tab tracks state changes), plus eager-on-resume + `ccs sync-tabs`.",
-  },
-  statusline: {
-    type: "statusline", firesOn: "statusLine", merge: "most-specific", formats: ["json"], rowResolved: true,
-    note: "the one status line — one renderer wins",
   },
   "spawn-location": {
     type: "spawn-location", firesOn: "new-session", merge: "most-specific", formats: ["json"], rowResolved: false,

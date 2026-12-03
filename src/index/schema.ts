@@ -54,7 +54,7 @@ export function openIndex(dbPath: string): Database {
       }
       // v12: v11 preserved each row's file_mtime/file_size while adding last_model='', so the
       // incremental reindex skipped every unchanged transcript and never populated the new field.
-      // Mark rows stale once; reindex reparses them while preserving titler-owned columns.
+      // Mark rows stale once; reindex reparses them while preserving the stored codex-title columns.
       if (current < 12) {
         db.exec("UPDATE sessions SET file_mtime = -1;");
       }

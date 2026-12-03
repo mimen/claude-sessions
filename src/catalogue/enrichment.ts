@@ -1,11 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { RECOMMENDATIONS, type Recommendation } from "./enrichment-schema.ts";
 
-/** Catalogue lifecycle vocabulary needed by recommendation decisions. */
-export type RecommendationLifecycle = "idle" | "parked" | "saved" | "completed" | "archived";
-
 /**
- * The complete stored enrichment shape shared by catalogue, sidebar, staleness, and triage.
+ * The complete stored enrichment shape the catalogue hydrates.
  *
  * Storage hydration stays literal: optional prose, timestamps, and counts are null when absent.
  * Callers own display defaults such as an empty line, the indexed title, or `continue`.

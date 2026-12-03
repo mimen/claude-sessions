@@ -98,7 +98,7 @@ export interface NewSessionOpts {
   launchChannel?: LaunchChannel;
   forkedFromSessionId?: string;
   launcherIdentity?: string;
-  /** Work-item id (W-number) — stamped at birth so the statusline/tab link the ticket from
+  /** Work-item id (W-number) — stamped at birth so readers link the ticket from
    * turn one (ADR-0027), before any later git/PR sense tick. */
   gusWork?: string;
   /** PR facts known at spawn (the fleet already has repo + number in hand). Stamped at birth

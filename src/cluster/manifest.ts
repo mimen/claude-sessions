@@ -21,7 +21,7 @@ import { PERMISSION_MODES } from "../roles/permission-mode.ts";
  * `catch-up` start action build on top of this parsed manifest.
  */
 
-/** A parsed semver triple (major.minor.patch). Mirrors CmuxVersion in cmux/live.ts. */
+/** A parsed semver triple (major.minor.patch). */
 export interface SemVer {
   major: number;
   minor: number;

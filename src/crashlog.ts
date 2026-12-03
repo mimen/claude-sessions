@@ -156,11 +156,10 @@ export function summarizeArgv(argv: readonly string[]): CrashFacts {
       flags.push(arg.slice(0, 2));
     }
   }
-  const structuralCommands = new Set(["reindex", "ls", "tree", "whoami", "meta", "rename", "mark", "tag", "key", "parent", "project", "set-cluster", "role", "gus-work", "epic", "status", "name", "stage", "new-session", "delegate", "sync-tabs", "hook", "hooks", "catch-up", "context-check", "decide", "bump-session", "finish-current", "close-current-workspace", "reap-duplicates", "statusline", "inbox", "state", "grouping", "roles", "sync-roles", "cluster", "catalogue", "identity", "session-fields", "session", "board", "resume-session", "resume-cluster", "resume", "self-check", "skills"]);
+  const structuralCommands = new Set(["reindex", "ls", "tree", "whoami", "meta", "rename", "mark", "tag", "key", "parent", "project", "set-cluster", "role", "gus-work", "epic", "status", "name", "stage", "new-session", "hook", "hooks", "catch-up", "context-check", "decide", "inbox", "state", "grouping", "roles", "sync-roles", "cluster", "catalogue", "identity", "session-fields", "session", "board", "self-check", "skills"]);
   const structuralSubcommands: Readonly<Record<string, ReadonlySet<string>>> = {
     hook: new Set(["run", "explain", "lint"]),
-    "finish-current": new Set(["complete", "archive"]),
-    cluster: new Set(["init", "board", "catch-up", "decide", "resume", "reap-duplicates", "sync-roles"]),
+    cluster: new Set(["init", "board", "catch-up", "decide", "sync-roles"]),
     session: new Set(["new", "set", "unset", "title", "complete", "archive", "uncomplete", "unarchive"]),
     identity: new Set(["mint", "set", "ls", "complete", "archive", "uncomplete", "path", "sessions", "lineage", "resolve"]),
   };
@@ -225,16 +224,6 @@ export function createCrashReporter(options: CrashReporterOptions = {}): CrashRe
   };
 }
 
-/** Leave the terminal usable after a fatal error inside the fullscreen TUI. */
-function restoreTerminal(): void {
-  try {
-    process.stdout.write("\x1b[?1049l\x1b[?25h\x1b[0m");
-    if (process.stdin.isTTY) process.stdin.setRawMode?.(false);
-  } catch {
-    // best effort
-  }
-}
-
 let installed = false;
 let activeReporter: CrashReporter | null = null;
 
@@ -247,7 +236,6 @@ export function installCrashLog(): CrashReporter {
   process.on("uncaughtException", (error) => {
     const err = error instanceof Error ? error : String(error);
     activeReporter?.crash("uncaughtException", err);
-    restoreTerminal();
     console.error(`ccs crashed — details in ${CRASH_LOG()}`);
     console.error(err instanceof Error ? (err.stack ?? err.message) : err);
     process.exit(1);
@@ -255,7 +243,6 @@ export function installCrashLog(): CrashReporter {
   process.on("unhandledRejection", (error) => {
     const err = error instanceof Error ? error : String(error);
     activeReporter?.crash("unhandledRejection", err);
-    restoreTerminal();
     console.error(`ccs crashed (unhandled rejection) — details in ${CRASH_LOG()}`);
     console.error(err instanceof Error ? (err.stack ?? err.message) : err);
     process.exit(1);

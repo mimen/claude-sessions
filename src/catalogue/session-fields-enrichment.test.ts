@@ -8,9 +8,8 @@ import { getRow } from "./db-queries.ts";
 import { CATALOGUE_PATH } from "../paths.ts";
 
 /**
- * `ccs session-fields ... enrichment` is the seam an EXTERNAL writer uses — a Go TUI, a cluster
- * sensor, anything outside this process. The in-process `ccs enrich` path calls `setEnrichment`
- * directly; this exists so a second implementation never needs to open the catalogue itself.
+ * `ccs session-fields ... enrichment` is the seam an external writer uses: a cluster sensor or
+ * anything outside this process, so it never needs to open the catalogue itself.
  */
 
 let dir: string;

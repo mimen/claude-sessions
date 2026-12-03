@@ -393,14 +393,12 @@ export function markHistoricalDetachedChildBackfillReverted(
  *
  * `enrichment_title` is the session's display name everywhere it is listed, and a marked session
  * still has to be identifiable while it is open -- an incognito section of bare session ids tells
- * you nothing. A one-line title is also the same class of thing as the cmux tab title, which is on
- * screen regardless and which incognito does not touch. The substantive model-written content is
- * the prose below it, and that is what this removes.
+ * you nothing. The substantive model-written content is the prose below it, and that is what
+ * this removes.
  *
  * `enrichment_at` still goes, so the row honestly reads as un-enriched. That does mean the hydrated
  * `row.enrichment` is null and `displayTitle` falls back to the index title -- which costs nothing,
- * because the surfaces `displayTitle` feeds (`ccs ls`, the TUI) exclude marked sessions outright.
- * The sidebar, the one surface that shows them, reads the column directly.
+ * because the surfaces `displayTitle` feeds (`ccs ls`, `ccs tree`) exclude marked sessions outright.
  */
 const ENRICHMENT_COLUMNS_KEPT: ReadonlySet<string> = new Set(["enrichment_title"]);
 

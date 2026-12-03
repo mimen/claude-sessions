@@ -207,8 +207,7 @@ test("markIncognito sets the flag and clears anything a model already wrote", ()
     // still be undone locally, so it must actually happen rather than only stopping future sweeps.
     expect(marked?.enrichment).toBeNull();
 
-    // The title survives on purpose: the sidebar shows open marked sessions and reads this column
-    // directly, so clearing it would leave that section a list of bare session ids.
+    // The title survives on purpose: it is the session's only identifying label once marked.
     const title = catalogue
       .query("SELECT enrichment_title, enrichment_summary FROM catalogue WHERE session_id = 'parent'")
       .get() as { enrichment_title: string | null; enrichment_summary: string | null };

@@ -71,10 +71,8 @@ export function openSkillsDb(dbPath: string): Database {
 }
 
 /**
- * Serialize writers on the skills DB. The TUI panel remounts on every Tab back into skills
- * mode and its mount effect starts a usage-mine; overlapping runs on one connection interleave
- * transactions and throw (crashing Ink via unhandled rejection). All async write flows go
- * through this promise-chain mutex instead.
+ * Serialize writers on the skills DB. Overlapping usage-mine runs on one connection interleave
+ * transactions and throw. All async write flows go through this promise-chain mutex instead.
  */
 let writeChain: Promise<unknown> = Promise.resolve();
 export function serializeSkillsWrite<T>(fn: () => Promise<T> | T): Promise<T> {

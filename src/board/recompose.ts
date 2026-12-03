@@ -2,7 +2,7 @@
  * Freshness contract entrypoint (ADR-0077 §Freshness): after ccs writes state that would change
  * a session's composed board row (stage / status / meta.stage-relevant keys), invoke the cluster's
  * composer synchronously for that identity so consumers reading board.json see the new state
- * BEFORE the next scheduled tick. Otherwise the sidebar paints stale immediately after an
+ * BEFORE the next scheduled tick. Otherwise a reader sees a stale board immediately after an
  * approval, defeating the point of the composed view.
  *
  * Non-fatal: recompose failures log at warn but never fail the write. The next scheduled tick's

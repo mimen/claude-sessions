@@ -1353,14 +1353,8 @@ export interface RoleDef {
   /** Role-declared schema for the `stage` column (ADR-0064): allowed values + monotonic guarantee.
    * null when role.toml declares no [stage] block (the setter stays unconstrained). */
   stageSchema: StageSchema | null;
-  /** When true, `ccs resume-cluster` pins this role's cmux workspace after resume — control-plane /
-   * concierge / eval / … stay put at the top of the sidebar even as fleet workers churn. Opt-in per
-   * role (role.toml `pin_on_resume = true`); default false (fleet workers stay unpinned). */
-  pinOnResume: boolean;
-  /** Role's accent color as a 7-char hex string (`#RRGGBB`), the ONE source of truth that powers
-   * both the ccs role column (TUI) AND the cmux workspace tab color. Declared in role.toml
-   * (`color = "#7d7dff"`); null when no color is set (TUI falls back to faint, cmux-paint to
-   * whatever it declares). Kept as hex so ccs and cmux render literally identical bytes. */
+  /** Role's accent color as a 7-char hex string (`#RRGGBB`), declared in role.toml
+   * (`color = "#7d7dff"`); null when no color is set. */
   color: string | null;
   /** Optional canonical model policy authored in role.toml; launch routing is derived from it. */
   model: import("../resume/role-model-launch.ts").RoleModelId | null;

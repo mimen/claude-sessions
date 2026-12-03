@@ -11,9 +11,8 @@ import {
  * ADR-0089 step 4: this module is now a THIN COMPATIBILITY SHIM over the DB-backed
  * groupings-db.ts. Callers keep the pre-refactor API; storage lives in the `groupings` table.
  *
- * The Grouping shape and derive/read/write functions are preserved so TUI + hooks + sync-tabs
- * don't churn now; those callers get migrated to groupings-db.ts directly in step 11 (TUI
- * update). Once every consumer routes through the new module, this shim can go away.
+ * The Grouping shape and derive/read/write functions are preserved so hook callers don't churn;
+ * once every consumer routes through groupings-db.ts directly, this shim can go away.
  */
 
 export interface Grouping {
@@ -69,8 +68,8 @@ export function getGrouping(_cluster: string, groupingId: string): Grouping | nu
 }
 
 /** Every grouping across every cluster (id -> Grouping). Fail-open — if the DB can't be
- * opened (fresh test env, permission issues), return an empty map. The TUI is a read-side
- * consumer here; a missing groupings list is a display gap, not a fatal error. */
+ * opened (fresh test env, permission issues), return an empty map; a missing groupings list is a
+ * display gap, not a fatal error. */
 export function allGroupingsAcrossClusters(): Map<string, Grouping> {
   try {
     ensureDataDir();
