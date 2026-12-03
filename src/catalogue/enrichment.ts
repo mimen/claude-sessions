@@ -97,39 +97,6 @@ export function hydrateStoredEnrichment(row: Readonly<Record<string, unknown>>):
 }
 
 /**
- * How far the transcript has moved since an enrichment was written, or null when either count is
- * unknown.
- */
-export function messagesSince(
-  enrichment: Pick<StoredEnrichment, "atMessages">,
-  currentMessageCount: number | null | undefined,
-): number | null {
-  if (enrichment.atMessages === null) return null;
-  if (currentMessageCount === null || currentMessageCount === undefined) return null;
-  return Math.max(0, currentMessageCount - enrichment.atMessages);
-}
-
-/**
- * The lifecycle change implied by an unhandled recommendation, or null when there is no domain
- * disagreement worth surfacing.
- */
-export function recommendationDisagreement(
-  recommendationValue: Recommendation | null,
-  declined: Recommendation | null,
-  lifecycle: RecommendationLifecycle,
-): RecommendationLifecycle | null {
-  if (recommendationValue === null || recommendationValue === "continue") return null;
-  if (declined === recommendationValue) return null;
-  if (
-    lifecycle === "parked"
-    || lifecycle === "saved"
-    || lifecycle === "completed"
-    || lifecycle === "archived"
-  ) return null;
-  return "completed";
-}
-
-/**
  * Every enrichment in the catalogue, keyed by session id and by resume alias.
  *
  * This optional feature remains fail-open: an old schema or failed query yields no enrichments and

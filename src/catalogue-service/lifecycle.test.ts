@@ -160,7 +160,7 @@ test("bounded refresh timeout kills the wedged daemon without retrying the reque
     process.env.CCS_ROOT = f.root;
     process.env.CCS_CATALOGUE_SOCKET = f.socketPath;
     process.env.CCS_CATALOGUE_REFRESH_TIMEOUT_MS = "20";
-    const result = await refreshCatalogueAuthority({ force: true, titles: false });
+    const result = await refreshCatalogueAuthority({ force: true });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain("stopped the wedged service");
     expect(refreshRequests).toBe(1);

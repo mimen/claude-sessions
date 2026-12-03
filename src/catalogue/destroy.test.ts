@@ -10,11 +10,11 @@ import { CATALOGUE_PATH, DB_PATH } from "../paths.ts";
 import {
   buildManifest,
   executeDestroy,
+  footprintOf,
   markIncognito,
   resolveSubtree,
   type DestroyEnvironment,
 } from "./destroy.ts";
-import { destroySessionTree } from "./destroy-command.ts";
 
 const AT = "2026-08-09T00:00:00Z";
 const roots: string[] = [];
@@ -39,7 +39,7 @@ interface Fixture {
  * shape footprintOf() knows how to find. The unrelated session is the control: a destroy that
  * over-reaches shows up as its disappearance, which a same-subtree-only fixture would miss.
  */
-function seed(opts: { readonly liveSessionIds?: readonly string[]; readonly closeSucceeds?: boolean } = {}): Fixture {
+function seed(): Fixture {
   const root = mkdtempSync(join(tmpdir(), "ccs-destroy-"));
   roots.push(root);
   process.env.CCS_ROOT = root;
@@ -101,7 +101,6 @@ function seed(opts: { readonly liveSessionIds?: readonly string[]; readonly clos
   setCustomTitle(catalogue, "other", "Unrelated", AT);
   catalogue.close();
 
-  const live = new Set(opts.liveSessionIds ?? []);
   return {
     root,
     store,
@@ -111,12 +110,6 @@ function seed(opts: { readonly liveSessionIds?: readonly string[]; readonly clos
       tasks,
       ccsRoot: root,
       claudeHome,
-      liveSessionIds: async () => live,
-      closeSession: async (sessionId) => {
-        if (opts.closeSucceeds === false) return false;
-        live.delete(sessionId);
-        return true;
-      },
     },
   };
 }
@@ -141,7 +134,7 @@ test("destroy erases the whole subtree from disk, catalogue, index, and FTS", as
   const catalogue = openCatalogue(CATALOGUE_PATH());
   const index = openIndex(DB_PATH());
   try {
-    const manifest = await buildManifest(catalogue, index, "parent", fixture.env);
+    const manifest = buildManifest(catalogue, index, "parent", fixture.env);
     const outcome = await executeDestroy(catalogue, index, manifest, fixture.env, AT);
     expect(outcome.ok).toBe(true);
 
@@ -170,40 +163,14 @@ test("destroy erases the whole subtree from disk, catalogue, index, and FTS", as
 
 // The id becomes a path segment under tasks/ and claude-home/, so "." named the whole tasks
 // directory and ".." the store root above it, and destroy removed them recursively.
-test("destroy refuses ids that are not a single path segment", async () => {
+test("destroy refuses ids that are not a single path segment", () => {
   const fixture = seed();
-  const options = {
-    cataloguePath: CATALOGUE_PATH(),
-    indexPath: DB_PATH(),
-    ensureDataDir: () => {},
-    environment: fixture.env,
-  };
-  for (const id of [".", "..", "../claude-home", "parent/.."]) {
-    expect((await destroySessionTree(id, options)).status).toBe("not-found");
-  }
-  for (const key of Object.keys(fixture.paths)) {
-    expect(existsSync(fixture.paths[key]!)).toBe(true);
-  }
-});
-
-test("destroy aborts before deleting anything when a live workspace will not close", async () => {
-  const fixture = seed({ liveSessionIds: ["parent"], closeSucceeds: false });
   const catalogue = openCatalogue(CATALOGUE_PATH());
   const index = openIndex(DB_PATH());
   try {
-    const manifest = await buildManifest(catalogue, index, "parent", fixture.env);
-    expect(manifest.liveSessionIds).toEqual(["parent"]);
-    const outcome = await executeDestroy(catalogue, index, manifest, fixture.env, AT);
-    expect(outcome.ok).toBe(false);
-
-    // The whole point of closing first: a half-destroyed session reads as gone but is not.
-    for (const key of Object.keys(fixture.paths)) {
-      expect(existsSync(fixture.paths[key]!)).toBe(true);
+    for (const id of [".", "..", "../claude-home", "parent/.."]) {
+      expect(footprintOf(id, index, catalogue, fixture.env)).toMatchObject({ transcripts: [], directories: [], files: [] });
     }
-    expect(getRow(catalogue, "parent")).not.toBeNull();
-    expect(getRow(catalogue, "child")).not.toBeNull();
-    const remaining = index.query("SELECT session_id FROM sessions").all() as { session_id: string }[];
-    expect(remaining).toHaveLength(3);
   } finally {
     index.close();
     catalogue.close();
@@ -216,7 +183,7 @@ test("destroy does not remove identities or the surfaces it cannot safely rewrit
   const index = openIndex(DB_PATH());
   try {
     catalogue.query("UPDATE catalogue SET identity_key = 'c:r:w' WHERE session_id = 'parent'").run();
-    const manifest = await buildManifest(catalogue, index, "parent", fixture.env);
+    const manifest = buildManifest(catalogue, index, "parent", fixture.env);
     expect(manifest.survivingIdentities).toEqual(["c:r:w"]);
   } finally {
     index.close();

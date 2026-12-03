@@ -69,11 +69,6 @@ const ConfigSchema = z.object({
       label: z.string().default(""),
     })
     .prefault({}),
-  resume: z
-    .object({
-      target: z.enum(["auto", "cmux", "inline"]).default("auto"),
-    })
-    .prefault({}),
   routing: z
     .object({
       /** Shared, curated launch-location registry; empty resolves to the CCS runtime default. */
@@ -94,13 +89,13 @@ const ConfigSchema = z.object({
     })
     .prefault({}),
   /**
-   * Claude Code launcher executables for cross-backend resume (`[[launcher]]` array tables).
-   * Each entry names an executable and the model-id globs its backend can replay; sessions
-   * route to launchers via src/resume/launchers.ts. Empty (the default) → plain `claude`.
+   * Claude Code launcher executables (`[[launcher]]` array tables). Each entry names an
+   * executable and the model-id globs its backend serves; births route to launchers via
+   * src/resume/launchers.ts. Empty (the default) → plain `claude`.
    *
    * `env` is the SINGLE SOURCE of a launcher's environment: `ccs launcher install` materializes
-   * it for the `~/.ccs/bin/claude` shim, and the resume/birth paths hand the same map to the
-   * spawned process. A value of `@file:<path>` names a file whose first line is the value, so a
+   * it for the `~/.ccs/bin/claude` shim, and the birth path hands the same map to the spawned
+   * process. A value of `@file:<path>` names a file whose first line is the value, so a
    * secret is referenced from config rather than copied into it. `clears` unsets inherited
    * variables before `env` is applied — how `claude-native` stays a true gateway escape hatch.
    */
@@ -115,42 +110,6 @@ const ConfigSchema = z.object({
       }),
     )
     .default([]),
-  /**
-   * The LLM backend `ccs` uses for titling and the natural-language catalogue editor.
-   * `engine` picks the backend: "auto" uses the first installed one (Codex preferred, then
-   * Claude); "codex"/"claude" force it (falling back if that one isn't installed). The
-   * `CCS_INFERENCE_ENGINE` env var and the in-TUI toggle both override this at runtime.
-   */
-  inference: z
-    .object({
-      engine: z.enum(["auto", "codex", "claude"]).default("auto"),
-      codex: z
-        .object({
-          /** Codex executable; resolved on PATH. Bun.spawn ignores shell aliases. */
-          binary: z.string().default("codex"),
-          /** Empty = inherit the user's configured Codex default model (account-safe). */
-          model: z.string().default(""),
-          /** Codex reasoning effort; low is plenty and keeps it fast/cheap. */
-          reasoningEffort: z.string().default("low"),
-        })
-        .prefault({}),
-      claude: z
-        .object({
-          /** Claude Code executable; resolved on PATH. */
-          binary: z.string().default("claude"),
-          /** Model alias/name; "haiku" keeps background titling cheap. Empty = CLI default. */
-          model: z.string().default("haiku"),
-        })
-        .prefault({}),
-    })
-    .prefault({}),
-  titler: z
-    .object({
-      concurrency: z.number().int().positive().max(16).default(3),
-      /** Give up titling a Session after this many failed attempts (across runs). */
-      maxAttempts: z.number().int().positive().max(10).default(3),
-    })
-    .prefault({}),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

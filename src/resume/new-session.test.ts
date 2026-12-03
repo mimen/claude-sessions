@@ -1,7 +1,6 @@
 import { expect, test, afterEach, spyOn } from "bun:test";
-import type { BirthModelId } from "./role-model-launch.ts";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openCatalogue } from "../catalogue/db-schema.ts";
@@ -13,17 +12,14 @@ import { resolveWorkUnit } from "../catalogue/resolve-work-unit.ts";
 import {
   applyLocationDefaults,
   buildLaunchArgv,
-  buildLocalLaunchReceipt,
   inlineLaunchEnvironment,
   inlineLaunchOutcome,
   launchEnvironmentOverrides,
   newSession,
   parseOpts,
-  preflightNewSession,
   resolveNewSessionPermissionMode,
   writeSessionMetadata,
   type NewSessionOpts,
-  type RemoteSessionDependencies,
 } from "./new-session.ts";
 
 const NOW = "2026-07-08T00:00:00.000Z";
@@ -37,7 +33,6 @@ afterEach(() => {
   delete process.env.CCS_LAUNCH_CREATOR_KIND; delete process.env.CCS_LAUNCH_CREATOR_REF;
   delete process.env.CCS_LAUNCH_PARENT_SESSION_ID;
   delete process.env.CCS_CATEGORY_REGISTRY_PATH;
-  delete process.env.CMUX_BIN;
 });
 /** Temp config+runtime roots with a pr-anchored role, for the work-unit spawn path. */
 function withPrRole(): void {
@@ -83,50 +78,8 @@ function configureTestLocation(
   writeFileSync(join(runtimeRoot, "config.toml"), `[host]\nlabel = "Milads-M3-2"\n[routing]\nregistry = "${registry}"\n`);
 }
 
-function configureTestHosts(runtimeRoot: string, status: "active" | "retired" = "active"): void {
-  writeFileSync(join(runtimeRoot, "hosts.toml"), `version = 1\n\n[[host]]\nname = "Milads-Mac-mini"\nssh_alias = "macmini"\ncapabilities = ["always-on", "headless", "ssh", "shared-vault"]\nstatus = "${status}"\n`);
-}
-
 function configureLocalTestHost(runtimeRoot: string): void {
   writeFileSync(join(runtimeRoot, "hosts.toml"), `version = 1\n\n[[host]]\nname = "Milads-M3-2"\nssh_alias = "milads-m3"\ncapabilities = ["interactive-gui", "local-user-state", "browser-auth", "shared-vault"]\nstatus = "active"\n`);
-}
-
-function configureFakeCmux(runtimeRoot: string, outcome: "success" | "failure"): string {
-  const executable = join(runtimeRoot, `fake-cmux-${outcome}`);
-  const body = outcome === "success"
-    ? `#!/usr/bin/env bash
-command=''
-while (($#)); do
-  if [[ "$1" == "--command" ]]; then
-    shift
-    command="$1"
-  fi
-  shift
-done
-if [[ "$command" == *" && /usr/bin/env "* ]]; then
-  setup="\${command%% && /usr/bin/env *}"
-  /bin/bash -c "\${setup} && true)" || exit 1
-fi
-printf '%s\\n' 'OK workspace:777'
-`
-    : "#!/usr/bin/env bash\nprintf '%s\\n' 'cmux unavailable' >&2\nexit 1\n";
-  writeFileSync(executable, body);
-  chmodSync(executable, 0o755);
-  return executable;
-}
-
-function captureJsonReceipt(run: () => number): { readonly exitCode: number; readonly receipt: Record<string, unknown> } {
-  const messages: string[] = [];
-  const log = spyOn(console, "log").mockImplementation((message?: unknown): void => {
-    messages.push(String(message));
-  });
-  try {
-    const exitCode = run();
-    expect(messages).toHaveLength(1);
-    return { exitCode, receipt: JSON.parse(messages[0]!) as Record<string, unknown> };
-  } finally {
-    log.mockRestore();
-  }
 }
 
 function parsedOpts(args: string[]): NewSessionOpts {
@@ -265,22 +218,38 @@ test("parseOpts: --skill is accepted as an alias for --role", () => {
   expect(parsedOpts(["--skill", "pr-watch-eval"]).role).toBe("pr-watch-eval");
 });
 
-test("parseOpts: reads curated location and canonical host placement", () => {
-  const opts = parsedOpts(["--location", "ccs", "--host", "Milads-Mac-mini"]);
-  expect(opts.location).toBe("ccs");
-  expect(opts.host).toBe("Milads-Mac-mini");
+test("parseOpts: reads curated location", () => {
+  expect(parsedOpts(["--location", "ccs"]).location).toBe("ccs");
 });
 
-test("parseOpts: reads exact model, repeated capabilities, and JSON receipt mode", () => {
+test("parseOpts: reads exact model and repeated capabilities", () => {
   const opts = parsedOpts([
     "--model=gpt-5.6-terra",
     "--require-capability", "always-on",
     "--require-capability=shared-vault",
-    "--json",
   ]);
   expect(opts.model).toBe("gpt-5.6-terra");
   expect(opts.requiredCapabilities).toEqual(["always-on", "shared-vault"]);
-  expect(opts.json).toBe(true);
+});
+
+test("newSession: without --print-id or --inline it exits 2 before minting an id", () => {
+  const root = mkdtempSync(join(tmpdir(), "ccs-ns-mode-"));
+  roots.push(root);
+  mkdirSync(join(root, "cache"), { recursive: true });
+  process.env.CCS_ROOT = root;
+  const errors: string[] = [];
+  const error = spyOn(console, "error").mockImplementation((message?: unknown): void => {
+    errors.push(String(message));
+  });
+  try {
+    expect(newSession(["--top-level", `--cwd=${root}`])).toBe(2);
+  } finally {
+    error.mockRestore();
+  }
+  expect(errors).toEqual([
+    "ccs new-session: pass --print-id (reserve the id, then launch it yourself) or --inline (launch in this terminal)",
+  ]);
+  expect(existsSync(join(root, "cache", "catalogue.db"))).toBe(false);
 });
 
 test("parseOpts: rejects missing values instead of dropping safety constraints", () => {
@@ -371,110 +340,6 @@ test("parseOpts: does not reinterpret boolean flags inside a prompt", () => {
   expect(parsedOpts(["--prompt", "--top-level"]).topLevel).toBe(false);
   expect(parsedOpts(["--prompt", "--print-id"]).printId).toBe(false);
   expect(parsedOpts(["--prompt", "--inline"]).inline).toBe(false);
-});
-
-test("structured local receipts preserve the full recoverable session identity", () => {
-  const success = buildLocalLaunchReceipt({
-    id: "11111111-1111-4111-8111-111111111111",
-    title: "Fix checkout UI",
-    host: "Milads-M3-2",
-    location: "auf-web",
-    cwd: "/tmp/auf-web",
-    harness: "claude",
-    model: "claude-fable-5" as BirthModelId,
-    launchModel: "claude-fable-5",
-    outcome: { exitCode: 0, workspaceRef: "workspace:501", error: null },
-  });
-  expect(success).toMatchObject({
-    status: "launched",
-    session_id: "11111111-1111-4111-8111-111111111111",
-    model: "claude-fable-5",
-    workspace_ref: "workspace:501",
-    error: null,
-  });
-
-  const failed = buildLocalLaunchReceipt({
-    id: "22222222-2222-4222-8222-222222222222",
-    title: "Recoverable birth",
-    host: "Milads-M3-2",
-    location: null,
-    cwd: "/tmp/project",
-    harness: "claudex",
-    model: "gpt-5.6-sol" as BirthModelId,
-    launchModel: "gpt-5.6-sol[1m]",
-    outcome: { exitCode: 1, workspaceRef: null, error: "cmux unavailable" },
-  });
-  expect(failed).toMatchObject({
-    status: "workspace_failed",
-    session_id: "22222222-2222-4222-8222-222222222222",
-    workspace_ref: null,
-    error: "cmux unavailable",
-  });
-});
-
-test("newSession: production JSON receipt reports a successful detached birth", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-json-success-"));
-  roots.push(root);
-  mkdirSync(join(root, "cache"), { recursive: true });
-  writeFileSync(join(root, "config.toml"), `[host]\nlabel = "Milads-M3-2"\n`);
-  process.env.CCS_ROOT = root;
-  process.env.CMUX_BIN = configureFakeCmux(root, "success");
-
-  const result = captureJsonReceipt(() => newSession([
-    "--top-level",
-    `--cwd=${root}`,
-    "--title=Production receipt",
-    "--model=gpt-5.6-sol",
-    "--json",
-  ]));
-  expect(result.exitCode).toBe(0);
-  expect(result.receipt).toMatchObject({
-    status: "launched",
-    title: "Production receipt",
-    host: "Milads-M3-2",
-    location: null,
-    cwd: root,
-    harness: "claudex",
-    model: "gpt-5.6-sol",
-    launch_model: "gpt-5.6-sol",
-    workspace_ref: "workspace:777",
-    error: null,
-  });
-  expect(result.receipt.session_id).toMatch(/^[0-9a-f-]{36}$/);
-});
-
-test("newSession: production JSON failure receipt retains the recoverable full UUID", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-json-failure-"));
-  roots.push(root);
-  mkdirSync(join(root, "cache"), { recursive: true });
-  writeFileSync(join(root, "config.toml"), `[host]\nlabel = "Milads-M3-2"\n`);
-  process.env.CCS_ROOT = root;
-  process.env.CMUX_BIN = configureFakeCmux(root, "failure");
-
-  const result = captureJsonReceipt(() => newSession([
-    "--top-level",
-    `--cwd=${root}`,
-    "--title=Recoverable receipt",
-    "--model=gpt-5.6-sol",
-    "--json",
-  ]));
-  expect(result.exitCode).toBe(1);
-  expect(result.receipt).toMatchObject({
-    status: "workspace_failed",
-    title: "Recoverable receipt",
-    harness: "claudex",
-    model: "gpt-5.6-sol",
-    workspace_ref: null,
-  });
-  expect(result.receipt.session_id).toMatch(/^[0-9a-f-]{36}$/);
-  expect(result.receipt.error).toContain(String(result.receipt.session_id));
-
-  const db = openCatalogue(join(root, "cache", "catalogue.db"));
-  try {
-    expect(getRow(db, String(result.receipt.session_id))).not.toBeNull();
-  } finally {
-    db.close();
-  }
 });
 
 test("inline launch outcome distinguishes startup failures from launched failures", () => {
@@ -954,319 +819,6 @@ test("newSession: role model policy outranks location defaults while preserving 
   } finally {
     db.close();
   }
-});
-
-test("newSession: remote host uses preflight and one cmux transport without local reservation", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-remote-host-"));
-  roots.push(root);
-  const cwd = join(root, "remote-project");
-  mkdirSync(cwd, { recursive: true });
-  configureTestLocation(root, cwd, { harness: "claudex", model: "gpt-5.6-sol" }, "Milads-Mac-mini");
-  configureTestHosts(root);
-  process.env.CCS_ROOT = root;
-  process.env.CCS_CREATOR_KIND = "agent";
-  process.env.CCS_CREATOR_REF = "11111111-1111-4111-8111-111111111111";
-
-  const preflightRequests: Array<Parameters<RemoteSessionDependencies["preflight"]>[0]> = [];
-  const launchRequests: Array<Parameters<RemoteSessionDependencies["launch"]>[0]> = [];
-  const dependencies: RemoteSessionDependencies = {
-    preflight(request) {
-      preflightRequests.push(request);
-      return { ok: true, value: {
-        targetHost: request.targetHost,
-        locationKey: request.locationKey,
-        locationName: "CCS",
-        cwd: "/remote/ccs",
-      } };
-    },
-    launch(request) {
-      launchRequests.push(request);
-      return { ok: true, receipt: {
-        status: "workspace_created",
-        session_id: "pending",
-        host: request.targetHost,
-        location: request.locationKey,
-        cwd: request.remoteCwd,
-        workspace_ref: "workspace:501",
-        uncertainty: "receipt pending",
-      } };
-    },
-  };
-
-  expect(newSession([
-    "--top-level",
-    "--host=Milads-Mac-mini",
-    "--location=ccs",
-    "--require-capability=always-on",
-    "--require-capability=shared-vault",
-    "--prompt=--inspect remote routing",
-  ], dependencies)).toBe(0);
-  expect(preflightRequests).toEqual([{
-    targetHost: "Milads-Mac-mini",
-    sshAlias: "macmini",
-    locationKey: "ccs",
-    route: {
-      launcher: "claudex",
-      model: "gpt-5.6-sol" as BirthModelId,
-      launchModel: "gpt-5.6-sol",
-    },
-    via: undefined,
-    model: "gpt-5.6-sol" as BirthModelId,
-    requiredCapabilities: ["always-on", "shared-vault"],
-  }]);
-  expect(launchRequests[0]).toMatchObject({
-    targetHost: "Milads-Mac-mini",
-    sshAlias: "macmini",
-    locationKey: "ccs",
-    prompt: "--inspect remote routing",
-    model: "gpt-5.6-sol",
-    requiredCapabilities: ["always-on", "shared-vault"],
-    creatorKind: "agent",
-    creatorRef: "11111111-1111-4111-8111-111111111111",
-    remoteCwd: "/remote/ccs",
-  });
-  expect(existsSync(join(root, "cache", "catalogue.db"))).toBe(false);
-});
-
-test("newSession: remote explicit routes outrank an invalid location default", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-remote-explicit-route-"));
-  roots.push(root);
-  const cwd = join(root, "remote-project");
-  mkdirSync(cwd, { recursive: true });
-  configureTestLocation(root, cwd, { harness: "claude", model: "gpt-5.6-sol" }, "Milads-Mac-mini");
-  configureTestHosts(root);
-  process.env.CCS_ROOT = root;
-
-  const preflights: Array<Parameters<RemoteSessionDependencies["preflight"]>[0]> = [];
-  const launches: Array<Parameters<RemoteSessionDependencies["launch"]>[0]> = [];
-  const dependencies: RemoteSessionDependencies = {
-    preflight(request) {
-      preflights.push(request);
-      return { ok: true, value: {
-        targetHost: request.targetHost,
-        locationKey: request.locationKey,
-        locationName: "CCS",
-        cwd: "/remote/ccs",
-      } };
-    },
-    launch(request) {
-      launches.push(request);
-      return { ok: true, receipt: {
-        status: "workspace_created",
-        session_id: "pending",
-        host: request.targetHost,
-        location: request.locationKey,
-        cwd: request.remoteCwd,
-        workspace_ref: `workspace:${launches.length}`,
-        uncertainty: "receipt pending",
-      } };
-    },
-  };
-
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--model=claude-fable-5",
-  ], dependencies)).toBe(0);
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--via=claude",
-  ], dependencies)).toBe(0);
-  expect(preflights).toHaveLength(2);
-  expect(preflights[0]).toMatchObject({
-    route: { launcher: "claudex", model: "claude-fable-5", launchModel: "claude-fable-5[1m]" },
-    model: "claude-fable-5",
-    via: undefined,
-  });
-  expect(preflights[1]).toMatchObject({
-    route: { launcher: "claude", model: null, launchModel: null },
-    model: null,
-    via: "claude",
-  });
-  expect(launches).toHaveLength(2);
-  expect(launches[0]).toMatchObject({ model: "claude-fable-5", via: undefined });
-  expect(launches[1]).toMatchObject({ model: undefined, via: "claude" });
-  expect(existsSync(join(root, "cache", "catalogue.db"))).toBe(false);
-});
-
-test("newSession: remote route and capability failures stop before preflight or workspace creation", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-remote-source-validation-"));
-  roots.push(root);
-  const cwd = join(root, "remote-project");
-  mkdirSync(cwd, { recursive: true });
-  configureTestLocation(root, cwd, { harness: "claudex", model: "gpt-5.6-sol" }, "Milads-Mac-mini");
-  configureTestHosts(root);
-  process.env.CCS_ROOT = root;
-  const unused: RemoteSessionDependencies = {
-    preflight() { throw new Error("source validation must run before SSH preflight"); },
-    launch() { throw new Error("source validation must run before cmux workspace creation"); },
-  };
-
-  expect(newSession([
-    "--top-level",
-    "--host=Milads-Mac-mini",
-    "--location=ccs",
-    "--require-capability=interactive-gui",
-  ], unused)).toBe(2);
-  expect(newSession([
-    "--top-level",
-    "--host=Milads-Mac-mini",
-    "--location=ccs",
-    "--model=not-a-model",
-  ], unused)).toBe(2);
-  expect(existsSync(join(root, "cache", "catalogue.db"))).toBe(false);
-});
-
-test("session preflight resolves launchers, models, and capabilities with target-side authorities only", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-target-preflight-"));
-  roots.push(root);
-  const cwd = join(root, "project");
-  mkdirSync(cwd, { recursive: true });
-  configureTestLocation(root, cwd, null, "Milads-Mac-mini");
-  configureTestHosts(root);
-  writeFileSync(join(root, "config.toml"), `[host]\nlabel = "Milads-Mac-mini"\n[routing]\nregistry = "${join(root, "locations.toml")}"\nhosts = "${join(root, "hosts.toml")}"\n\n[[launcher]]\nname = "target-gpt"\nbinary = "claudex"\nserves = ["*"]\n`);
-  process.env.CCS_ROOT = root;
-
-  const success = captureJsonReceipt(() => preflightNewSession([
-    "--top-level",
-    "--host=Milads-Mac-mini",
-    "--location=ccs",
-    "--via=target-gpt",
-    "--require-capability=always-on",
-  ]));
-  expect(success.exitCode).toBe(0);
-  expect(success.receipt).toMatchObject({
-    status: "ready",
-    host: "Milads-Mac-mini",
-    route: { launcher: "target-gpt", model: null, launchModel: null },
-    required_capabilities: ["always-on"],
-  });
-
-  expect(preflightNewSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--via=old-gateway",
-  ])).toBe(2);
-  expect(preflightNewSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--model=gpt-5.7-sol",
-  ])).toBe(2);
-  expect(preflightNewSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--require-capability=browser-auth",
-  ])).toBe(2);
-  expect(existsSync(join(root, "cache", "catalogue.db"))).toBe(false);
-});
-
-test("newSession: target route preflight failures create no remote workspace", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-remote-preflight-failure-"));
-  roots.push(root);
-  const cwd = join(root, "project");
-  mkdirSync(cwd, { recursive: true });
-  configureTestLocation(root, cwd, null, "Milads-Mac-mini");
-  configureTestHosts(root);
-  process.env.CCS_ROOT = root;
-
-  let preflightCalls = 0;
-  let workspaceCreations = 0;
-  const blockers = [
-    new Error('unknown launcher "old-gateway"'),
-    new Error('unsupported --model "gpt-5.6-sol" on target'),
-    new Error('host "Milads-Mac-mini" lacks required capability "shared-vault"'),
-  ];
-  const dependencies: RemoteSessionDependencies = {
-    preflight() {
-      const error = blockers[preflightCalls++];
-      if (!error) throw new Error("unexpected preflight call");
-      return { ok: false, error };
-    },
-    launch() {
-      workspaceCreations++;
-      throw new Error("workspace creation must not run after failed preflight");
-    },
-  };
-
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--via=old-gateway",
-  ], dependencies)).toBe(2);
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--model=gpt-5.6-sol",
-  ], dependencies)).toBe(2);
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--require-capability=shared-vault",
-  ], dependencies)).toBe(2);
-  expect(preflightCalls).toBe(3);
-  expect(workspaceCreations).toBe(0);
-  expect(existsSync(join(root, "cache", "catalogue.db"))).toBe(false);
-});
-
-test("newSession: current --host preserves the established local path", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-current-host-"));
-  roots.push(root);
-  const cwd = join(root, "project");
-  mkdirSync(cwd, { recursive: true });
-  mkdirSync(join(root, "cache"), { recursive: true });
-  writeFileSync(join(root, "config.toml"), `[host]\nlabel = "Milads-M3-2"\n`);
-  process.env.CCS_ROOT = root;
-  const unused: RemoteSessionDependencies = {
-    preflight() { throw new Error("current host must not preflight SSH"); },
-    launch() { throw new Error("current host must not launch cmux SSH"); },
-  };
-
-  expect(newSession([
-    "--top-level",
-    "--host=Milads-M3-2",
-    `--cwd=${cwd}`,
-    "--print-id",
-  ], unused)).toBe(0);
-  const db = openCatalogue(join(root, "cache", "catalogue.db"));
-  try {
-    expect(db.query("SELECT COUNT(*) AS count FROM catalogue").get()).toEqual({ count: 1 });
-  } finally {
-    db.close();
-  }
-});
-
-test("newSession: remote host must be known, active, and location-eligible", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-invalid-remote-host-"));
-  roots.push(root);
-  const cwd = join(root, "project");
-  mkdirSync(cwd, { recursive: true });
-  configureTestLocation(root, cwd, null, "Milads-Mac-mini");
-  configureTestHosts(root, "retired");
-  process.env.CCS_ROOT = root;
-  const unused: RemoteSessionDependencies = {
-    preflight() { throw new Error("invalid host must not preflight SSH"); },
-    launch() { throw new Error("invalid host must not launch cmux SSH"); },
-  };
-
-  expect(newSession([
-    "--top-level", "--host=Unknown", "--location=ccs",
-  ], unused)).toBe(2);
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs",
-  ], unused)).toBe(2);
-
-  configureTestHosts(root, "active");
-  configureTestLocation(root, cwd, null, "Milads-M3-2");
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs",
-  ], unused)).toBe(2);
-  expect(existsSync(join(root, "cache", "catalogue.db"))).toBe(false);
-});
-
-test("newSession: remote placement rejects unsupported receipt and surface modes", () => {
-  const root = mkdtempSync(join(tmpdir(), "ccs-ns-remote-options-"));
-  roots.push(root);
-  writeFileSync(join(root, "config.toml"), `[host]\nlabel = "Milads-M3-2"\n`);
-  process.env.CCS_ROOT = root;
-  const unused: RemoteSessionDependencies = {
-    preflight() { throw new Error("invalid remote options must not preflight SSH"); },
-    launch() { throw new Error("invalid remote options must not launch cmux SSH"); },
-  };
-
-  expect(newSession([
-    "--top-level", "--host=", "--location=ccs",
-  ], unused)).toBe(2);
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--print-id",
-  ], unused)).toBe(2);
-  expect(newSession([
-    "--top-level", "--host=Milads-Mac-mini", "--location=ccs", "--inline",
-  ], unused)).toBe(2);
 });
 
 test("newSession: automation declaration without a stable ref fails before registration", () => {

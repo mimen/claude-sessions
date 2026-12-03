@@ -7,15 +7,11 @@ import { setIncognito } from "./db-mutations.ts";
 import { openIndex } from "../index/schema.ts";
 import { CATALOGUE_PATH, DB_PATH } from "../paths.ts";
 import { resolvePredecessors } from "./lineage.ts";
-import { incognitoSessionIds } from "./incognito.ts";
-import { enrichCandidates } from "../enrich/enrich.ts";
-import { readWorldState } from "../enrich/world.ts";
 
 /**
- * The three paths that carry one session's content somewhere else. Everything else incognito
- * touches is a listing, and a listing that leaks is embarrassing; these leak the transcript
- * itself -- to the model gateway, or into a different session's prompt -- so each gets its own
- * test rather than being folded into a single "is it hidden" assertion.
+ * The path that carries one session's content into a different session's prompt. Everything else
+ * incognito touches is a listing, and a listing that leaks is embarrassing; this leaks the
+ * transcript itself, so it gets its own test rather than being folded into an "is it hidden" check.
  */
 
 const AT = "2026-08-09T00:00:00Z";
@@ -63,21 +59,6 @@ function seed(): void {
   catalogue.close();
 }
 
-test("an incognito session is never an enrichment candidate", () => {
-  seed();
-  const catalogue = openCatalogue(CATALOGUE_PATH());
-  const index = openIndex(DB_PATH());
-  try {
-    // Enrichment POSTs a transcript tail to the model gateway. This is the only exclusion in the
-    // system where being wrong means content has already left the machine.
-    const ids = enrichCandidates(index, catalogue).map((candidate) => candidate.row.sessionId);
-    expect(ids).not.toContain("hidden");
-  } finally {
-    index.close();
-    catalogue.close();
-  }
-});
-
 test("an incognito session is never offered as a predecessor to another session", () => {
   seed();
   const catalogue = openCatalogue(CATALOGUE_PATH());
@@ -91,27 +72,6 @@ test("an incognito session is never offered as a predecessor to another session"
     // incognito session still reads its own non-incognito lineage.
     const forHidden = resolvePredecessors(catalogue, index, "hidden").map((e) => e.sessionId);
     expect(forHidden).toContain("shown");
-  } finally {
-    index.close();
-    catalogue.close();
-  }
-});
-
-test("an incognito session is not counted in the world state composed for another session", () => {
-  seed();
-  const catalogue = openCatalogue(CATALOGUE_PATH());
-  const index = openIndex(DB_PATH());
-  try {
-    const exclude = incognitoSessionIds(catalogue);
-    expect([...exclude]).toEqual(["hidden"]);
-
-    const query = { sessionId: "reader", cwd: "/repo", branch: null, lastTs: "2026-08-08T00:00:00Z" };
-    const withFilter = readWorldState(index, query, exclude);
-    const withoutFilter = readWorldState(index, query);
-    // The count itself is the leak here: "2 other sessions worked here since" against a visible
-    // list of one is enough to tell the reading model that something is being kept from it.
-    expect(withFilter.sessionsSince).toBe(withoutFilter.sessionsSince - 1);
-    expect(withFilter.mostRecentSince).not.toBe("hidden");
   } finally {
     index.close();
     catalogue.close();

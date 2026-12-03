@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { SessionRow } from "../index/index.ts";
-import { encodePath } from "../resume/locate.ts";
 import {
   buildT3OpenArgv,
   openT3Session,
@@ -15,7 +14,7 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
   return {
     sessionId: "session-id",
     host: "host",
-    path: `/store/${encodePath("/recorded")}/session-id.jsonl`,
+    path: `/store/-recorded/session-id.jsonl`,
     cwd: "/recorded",
     projectRoot: "/recorded",
     projectName: "recorded",

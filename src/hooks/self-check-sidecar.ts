@@ -373,16 +373,6 @@ export async function runSelfCheck(opts: SelfCheckOptions): Promise<number> {
       const rc = await runCcs(cmd.slice(1)); // strip leading "ccs"
       log(sessionId, `ran: ${cmd.join(" ")} → rc=${rc}`);
     }
-    // After any updates land, repaint the tab so the sidebar reflects the new state. The Stop
-    // hook's earlier pushRenderOps painted PRE-update state (sidecar runs async); this is the
-    // one that shows the sidecar's decisions. Best-effort.
-    try {
-      const { pushRenderOps } = await import("../catalogue/sync-tabs.ts");
-      pushRenderOps(sessionId);
-      log(sessionId, "repainted tab");
-    } catch (e) {
-      log(sessionId, `repaint failed: ${(e as Error).message}`);
-    }
     return 0;
   } finally {
     releaseLock(sessionId);

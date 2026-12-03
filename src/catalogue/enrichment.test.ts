@@ -4,10 +4,8 @@ import type { Lifecycle } from "./db-schema.ts";
 import type { Recommendation } from "./enrichment-schema.ts";
 import {
   hydrateStoredEnrichment,
-  messagesSince,
   OPTIONAL_ENRICHMENT_COLUMNS,
   readEnrichments,
-  recommendationDisagreement,
 } from "./enrichment.ts";
 
 function catalogueWith(columns: readonly string[], rows: ReadonlyArray<Record<string, unknown>>): Database {
@@ -207,39 +205,4 @@ describe("recommendation disagreement", () => {
   ];
   const lifecycles: Lifecycle[] = ["idle", "parked", "saved", "completed", "archived"];
 
-  test("characterizes every recommendation against every catalogue lifecycle", () => {
-    for (const recommendation of recommendations) {
-      for (const lifecycle of lifecycles) {
-        const expected = lifecycle !== "idle" || recommendation === null || recommendation === "continue"
-          ? null
-          : "completed";
-        expect(recommendationDisagreement(recommendation, null, lifecycle)).toBe(expected);
-      }
-    }
-  });
-
-  test("same declined verdict is quiet and a different verdict is new information", () => {
-    expect(recommendationDisagreement("archive", "archive", "idle")).toBeNull();
-    expect(recommendationDisagreement("archive", "complete", "idle")).toBe("completed");
-    expect(recommendationDisagreement("complete", "archive", "idle")).toBe("completed");
-  });
-
-  test("cross-terminal, handoff-terminal, parked, and junk-archive domain cases stay quiet or map once", () => {
-    expect(recommendationDisagreement("complete", null, "archived")).toBeNull();
-    expect(recommendationDisagreement("archive", null, "completed")).toBeNull();
-    expect(recommendationDisagreement("handoff", null, "archived")).toBeNull();
-    expect(recommendationDisagreement("complete", null, "parked")).toBeNull();
-    // Junk is presentation metadata; its archive recommendation follows the ordinary Done rule.
-    expect(recommendationDisagreement("archive", null, "idle")).toBe("completed");
-  });
-});
-
-describe("messagesSince", () => {
-  test("counts progress, clamps rewinds, and preserves unknown counts", () => {
-    expect(messagesSince({ atMessages: 100 }, 142)).toBe(42);
-    expect(messagesSince({ atMessages: 200 }, 150)).toBe(0);
-    expect(messagesSince({ atMessages: null }, 142)).toBeNull();
-    expect(messagesSince({ atMessages: 100 }, null)).toBeNull();
-    expect(messagesSince({ atMessages: 100 }, undefined)).toBeNull();
-  });
 });

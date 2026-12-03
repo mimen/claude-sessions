@@ -6,8 +6,6 @@ import {
   allowlist,
   birthModelIds,
   claudeCodeDeclaration,
-  colorOf,
-  enrichModel,
   familyOf,
   isMarkerLauncher,
   liveModel,
@@ -16,7 +14,6 @@ import {
   loadModelRegistry,
   pickerRows,
   priceFor,
-  shortOf,
   slots,
   type ModelRegistry,
 } from "./registry.ts";
@@ -63,11 +60,20 @@ max_context = 921000
 test("the shipped registry loads and names its launchers", () => {
   const registry = fixture();
   expect(launcherNames(registry)).toEqual(["claudex", "claude-native"]);
-  expect(enrichModel(registry)).toBe("gpt-5.6-sol(medium)");
   expect(slots(registry, "claudex")?.max_context).toBe(921000);
   expect(slots(registry, "claude-native")).toBeNull();
   expect(isMarkerLauncher(registry, "claudex")).toBe(true);
   expect(isMarkerLauncher(registry, "claude-native")).toBe(false);
+});
+
+test("prices and families resolve exactly then by longest prefix", () => {
+  const registry = fixture();
+  expect(priceFor(registry, "claude-opus-5")).toEqual({ input: 5, output: 25 });
+  expect(priceFor(registry, "claude-sonnet-5", "2026-01-01T00:00:00Z")).toEqual({ input: 2, output: 10 });
+  expect(priceFor(registry, "claude-sonnet-5", "2026-09-02T00:00:00Z")).toEqual({ input: 3, output: 15 });
+  expect(priceFor(registry, "claude-3-5-haiku-20241022")).toEqual({ input: 0.8, output: 4 });
+  expect(priceFor(registry, "no-such-model")).toBeNull();
+  expect(familyOf(registry, "grok-4.5")?.name).toBe("grok");
 });
 
 test("Claude 5 rows carry the marker on claudex and stay bare on claude-native", () => {
@@ -110,19 +116,6 @@ test("a launcher's picker and allowlist carry only the models that launcher host
   // A compatibility row declares no launchers, so it is never generated into an active surface.
   expect(allowlist(registry, "claudex")).not.toContain("claude-fable-5");
   expect(birthModelIds(registry)).toContain("claude-fable-5");
-});
-
-test("prices, colours and short names resolve exactly then by longest prefix", () => {
-  const registry = fixture();
-  expect(priceFor(registry, "claude-opus-5")).toEqual({ input: 5, output: 25 });
-  expect(priceFor(registry, "claude-sonnet-5", "2026-01-01T00:00:00Z")).toEqual({ input: 2, output: 10 });
-  expect(priceFor(registry, "claude-sonnet-5", "2026-09-02T00:00:00Z")).toEqual({ input: 3, output: 15 });
-  expect(priceFor(registry, "claude-3-5-haiku-20241022")).toEqual({ input: 0.8, output: 4 });
-  expect(priceFor(registry, "no-such-model")).toBeNull();
-  expect(colorOf(registry, "gpt-5.6-terra")).toBe("#3d8f87");
-  expect(shortOf(registry, "claude-opus-4-8")).toBe("Opus");
-  expect(shortOf(registry, "no-such-model")).toBeNull();
-  expect(familyOf(registry, "grok-4.5")?.name).toBe("grok");
 });
 
 test("an envelope family that sets behaves_as fails validation", () => {
@@ -173,9 +166,6 @@ test("a missing registry is an error, not an empty fleet", () => {
 
 const SWITCHED = `
 version = 1
-
-[defaults]
-enrich_model = "gpt-5.6-sol(low)"
 
 [[family]]
 name = "gpt-5.6"
@@ -232,7 +222,6 @@ test("a switched-off subscription leaves every active surface but still prices i
   expect(pickerRows(registry, "claudex").map((row) => row.model)).toEqual(["grok-4.7"]);
   expect(birthModelIds(registry)).toEqual(["grok-4.7"]);
   expect(slots(registry, "claudex")?.sonnet).toBe("grok-4.7(high)");
-  expect(enrichModel(registry)).toBe("grok-4.7(low)");
   expect(liveModel(registry, "gpt-5.6-sol(medium)")).toBe("grok-4.7(medium)");
   expect(priceFor(registry, "gpt-5.6-sol")).toEqual({ input: 5, output: 30 });
   expect([...offUsageProviders(registry)]).toEqual(["codex"]);

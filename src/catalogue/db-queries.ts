@@ -172,16 +172,6 @@ export function getRow(db: Database, sessionId: string): CatalogueRow | null {
   );
 }
 
-/** Canonical ownership wins; a resume alias is accepted only when exactly one row owns it. */
-export function getRowBySessionOrResumeId(db: Database, id: string): CatalogueRow | null {
-  const exact = getRow(db, id);
-  if (exact) return exact;
-  const aliases = db.query("SELECT * FROM catalogue WHERE resume_id = $id LIMIT 2").all({
-    $id: id,
-  }) as Record<string, unknown>[];
-  return aliases.length === 1 ? rowFrom(aliases[0] ?? null, db) : null;
-}
-
 /** All catalogue rows keyed by session_id, for joining against the Index in one pass. */
 export function getAll(db: Database): Map<string, CatalogueRow> {
   const rows = db.query("SELECT * FROM catalogue").all() as Record<string, unknown>[];
@@ -246,18 +236,6 @@ export function getMeta(row: CatalogueRow, key: string): unknown {
   return row.meta[key];
 }
 
-/** Reverse lookup: which sessions are working this GUS work item.
- * ADR-0089 v33: gus_work is a per-role identity attr; joins through identity_<role>. */
-export function sessionsForGusWork(db: Database, gusWork: string): string[] {
-  return (
-    db.query(
-      `SELECT c.session_id FROM catalogue c
-       JOIN identity_pr_agent p ON p.identity_key = c.identity_key
-       WHERE p.gus_work = $g AND c.incognito IS NOT 1`,
-    ).all({ $g: gusWork }) as { session_id: string }[]
-  ).map((r) => r.session_id);
-}
-
 /** Reverse lookup: which sessions belong to this work-unit (ADR-0057).
  * ADR-0089 v33: work_unit_id was folded into identity_key, so this returns sessions whose
  * identity_key matches the passed value (callers should just pass identity_key directly). */
@@ -286,55 +264,12 @@ export function sessionsForRole(db: Database, role: string): string[] {
   ).map((r) => r.session_id);
 }
 
-/** Reverse lookup: sessions on a PR. Repo optional — `#123` matches the number across repos. */
-export function sessionsForPr(db: Database, prNumber: number, prRepo?: string): string[] {
-  const order = MRU_ORDER.replace("updated_at", "c.updated_at").replace("session_id", "c.session_id");
-  const rows = prRepo
-    ? (db
-        .query(
-          `SELECT c.session_id FROM catalogue c
-           JOIN identity_pr_agent p ON p.identity_key = c.identity_key
-           WHERE p.pr_number = $n AND p.pr_repo = $repo AND c.incognito IS NOT 1 ${order}`,
-        )
-        .all({ $n: prNumber, $repo: prRepo }) as { session_id: string }[])
-    : (db
-        .query(
-          `SELECT c.session_id FROM catalogue c
-           JOIN identity_pr_agent p ON p.identity_key = c.identity_key
-           WHERE p.pr_number = $n ${order}`,
-        )
-        .all({ $n: prNumber }) as { session_id: string }[]);
-  return rows.map((r) => r.session_id);
-}
-
 // ---- Grouping axis ------------------------------------------------------
 // `grouping_id` on a session is a GENERIC grouping FK (ADR-0051/0070). The grouping's DISPLAY
 // metadata (name/link/shortname) + notes are CLUSTER RUNTIME state (src/state/groupings.ts),
 // written by the cluster's adapter — NOT a hardcoded platform `epics` table (dropped, v15). The
 // grouping TYPE (epic/milestone/…) is the cluster's declared vocabulary (ADR-0070), not the
 // column's. `epic` remains pr-watch's grouping-type word at the CLI surface (ccs epic / --epic).
-
-
-/** Reverse lookup: sessions belonging to a grouping. Joins through identities post-ADR-0089. */
-export function sessionsForEpic(db: Database, groupingId: string): string[] {
-  return (
-    db.query(
-      `SELECT c.session_id FROM catalogue c
-       JOIN identities i ON i.identity_key = c.identity_key
-       WHERE i.grouping_id = $g AND c.incognito IS NOT 1`,
-    ).all({ $g: groupingId }) as { session_id: string }[]
-  ).map((r) => r.session_id);
-}
-
-/** Reverse lookup: which sessions are assigned to this identity_key. Post-ADR-0089 v33
- * the legacy `key` column is gone; this now queries the FK directly. */
-export function sessionsForKey(db: Database, key: string): string[] {
-  return (
-    db.query("SELECT session_id FROM catalogue WHERE identity_key = $k AND incognito IS NOT 1").all({ $k: key }) as {
-      session_id: string;
-    }[]
-  ).map((r) => r.session_id);
-}
 
 /** Reverse lookup: which sessions are assigned to this project label.
  * ADR-0089 v33: project column dropped; nothing tracks it anymore. Returns []. */

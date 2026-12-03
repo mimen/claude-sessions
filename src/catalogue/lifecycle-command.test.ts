@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  declineExistingSessionRecommendation,
   setExistingSessionLifecycle,
 } from "./commands.ts";
 import { openCatalogue } from "./db-schema.ts";
@@ -15,9 +14,9 @@ function fixture(name: string): { readonly directory: string; readonly path: str
   return { directory, path: join(directory, "catalogue.db") };
 }
 
-describe("sidebar catalogue commands", () => {
+describe("existing-session lifecycle command", () => {
   test("refuses phantom lifecycle rows and stamps existing rows", () => {
-    const { directory, path } = fixture("sidebar-lifecycle-command");
+    const { directory, path } = fixture("lifecycle-command");
     try {
       const setup = openCatalogue(path);
       setup.query("INSERT INTO catalogue (session_id, updated_at) VALUES ('known', 'old')").run();
@@ -49,11 +48,11 @@ describe("sidebar catalogue commands", () => {
   });
 
   test("saved and completed are mutually exclusive and mirror fleet identity lifecycle", () => {
-    const { directory, path } = fixture("sidebar-identity-mirror");
+    const { directory, path } = fixture("lifecycle-identity-mirror");
     try {
-      const identityKey = "sidebar:worker:task-61";
+      const identityKey = "fleet:worker:task-61";
       const setup = openCatalogue(path);
-      mintIdentity(setup, identityKey, { cluster: "sidebar", role: "worker" }, "2026-08-05T17:00:00.000Z");
+      mintIdentity(setup, identityKey, { cluster: "fleet", role: "worker" }, "2026-08-05T17:00:00.000Z");
       setup.query(
         "INSERT INTO catalogue (session_id, identity_key) VALUES ('known', $identityKey)",
       ).run({ $identityKey: identityKey });
@@ -84,7 +83,7 @@ describe("sidebar catalogue commands", () => {
   });
 
   test("logs concrete SQLite open failures before returning unreadable outcomes", () => {
-    const { directory } = fixture("sidebar-command-open-failure");
+    const { directory } = fixture("lifecycle-command-open-failure");
     const diagnostics: Array<{ message: string; context?: Record<string, unknown> }> = [];
     const options = {
       cataloguePath: directory,
@@ -99,48 +98,12 @@ describe("sidebar catalogue commands", () => {
       expect(setExistingSessionLifecycle("known", "archive", options)).toEqual({
         status: "catalogue-unreadable",
       });
-      expect(declineExistingSessionRecommendation("known", "archive", options)).toEqual({
-        status: "catalogue-unreadable",
-      });
-
-      expect(diagnostics).toHaveLength(2);
+      expect(diagnostics).toHaveLength(1);
       expect(diagnostics[0]).toMatchObject({
-        message: "sidebar lifecycle catalogue mutation failed",
+        message: "lifecycle catalogue mutation failed",
         context: { operation: "lifecycle", sessionId: "known", cataloguePath: directory },
       });
-      expect(diagnostics[1]).toMatchObject({
-        message: "sidebar recommendation catalogue mutation failed",
-        context: { operation: "decline-recommendation", sessionId: "known", cataloguePath: directory },
-      });
-      for (const diagnostic of diagnostics) {
-        expect(diagnostic.context?.error).toBe("unable to open database file");
-      }
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
-
-  test("declines recommendations only for existing rows", () => {
-    const { directory, path } = fixture("sidebar-decline-command");
-    try {
-      const setup = openCatalogue(path);
-      setup.query("INSERT INTO catalogue (session_id) VALUES ('known')").run();
-      setup.close();
-
-      expect(declineExistingSessionRecommendation("missing", "archive", { cataloguePath: path }))
-        .toEqual({ status: "not-found" });
-      expect(declineExistingSessionRecommendation("known", "archive", { cataloguePath: path }))
-        .toEqual({ status: "ok", value: undefined });
-
-      const check = openCatalogue(path);
-      try {
-        expect(getRow(check, "missing")).toBeNull();
-        expect(check.query(
-          "SELECT enrichment_declined FROM catalogue WHERE session_id = 'known'",
-        ).get()).toEqual({ enrichment_declined: "archive" });
-      } finally {
-        check.close();
-      }
+      expect(diagnostics[0]!.context?.error).toBe("unable to open database file");
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

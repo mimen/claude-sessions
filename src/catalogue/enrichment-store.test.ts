@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openCatalogue } from "./db-schema.ts";
 import { getRow } from "./db-queries.ts";
-import { setEnrichment, recordEnrichmentFailure, setCompleted } from "./db-mutations.ts";
+import { setEnrichment, setCompleted } from "./db-mutations.ts";
 import type { Enrichment } from "./enrichment-schema.ts";
 
 const NOW = "2026-07-24T12:00:00.000Z";
@@ -105,24 +105,6 @@ describe("enrichment storage", () => {
     db.close();
   });
 
-  test("failures accumulate and a success clears the budget", () => {
-    const db = openCatalogue(":memory:");
-    recordEnrichmentFailure(db, "s1", NOW);
-    recordEnrichmentFailure(db, "s1", NOW);
-    expect(getRow(db, "s1")?.enrichmentAttempts).toBe(2);
-    // A session that starts working again must get its full retry budget back, or one bad week
-    // would permanently disqualify a session that is now perfectly enrichable.
-    setEnrichment(db, "s1", ENRICHMENT, NOW);
-    expect(getRow(db, "s1")?.enrichmentAttempts).toBe(0);
-    db.close();
-  });
-
-  test("recording a failure on an unknown session creates its row", () => {
-    const db = openCatalogue(":memory:");
-    recordEnrichmentFailure(db, "brand-new", NOW);
-    expect(getRow(db, "brand-new")?.enrichmentAttempts).toBe(1);
-    db.close();
-  });
 });
 
 describe("enrichment migrations", () => {

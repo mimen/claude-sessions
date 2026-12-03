@@ -58,25 +58,6 @@ export function getCategoryAssignment(db: Database, sessionId: string): Category
   return row ? rowToAssignment(row as Record<string, unknown>) : null;
 }
 
-export interface CategoryAttemptState {
-  readonly attempts: number;
-  readonly nextAttemptAt: string | null;
-  readonly lastError: string | null;
-}
-
-export function getCategoryAttemptState(db: Database, sessionId: string): CategoryAttemptState {
-  const row = db.query(
-    "SELECT attempts, next_attempt_at, last_error FROM session_category_attempts WHERE session_id = $id",
-  ).get({ $id: sessionId }) as {
-    readonly attempts: number;
-    readonly next_attempt_at: string | null;
-    readonly last_error: string | null;
-  } | null;
-  return row
-    ? { attempts: row.attempts, nextAttemptAt: row.next_attempt_at, lastError: row.last_error }
-    : { attempts: 0, nextAttemptAt: null, lastError: null };
-}
-
 export function getAllCategoryAssignments(db: Database): Map<string, CategoryAssignment> {
   const out = new Map<string, CategoryAssignment>();
   for (const row of db.query("SELECT * FROM session_category_assignments").all() as Record<string, unknown>[]) {
@@ -202,25 +183,6 @@ export function setCategory(
     }
     throw error;
   }
-}
-
-export function recordCategoryAttemptFailure(
-  db: Database,
-  sessionId: string,
-  error: Error,
-  now: Date,
-  maxAttempts = 5,
-): void {
-  const current = getCategoryAttemptState(db, sessionId);
-  const attempts = Math.min(maxAttempts, current.attempts + 1);
-  const delayMinutes = Math.min(24 * 60, 2 ** Math.max(0, attempts - 1) * 15);
-  const nextAttemptAt = new Date(now.getTime() + delayMinutes * 60_000).toISOString();
-  db.query(`
-    INSERT INTO session_category_attempts(session_id, attempts, next_attempt_at, last_error)
-    VALUES ($id, $attempts, $next, $failure)
-    ON CONFLICT(session_id) DO UPDATE SET
-      attempts=excluded.attempts, next_attempt_at=excluded.next_attempt_at, last_error=excluded.last_error
-  `).run({ $id: sessionId, $failure: error.message, $attempts: attempts, $next: nextAttemptAt });
 }
 
 export type EffectiveCategoryFinding =

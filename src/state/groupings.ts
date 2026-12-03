@@ -30,8 +30,6 @@ export interface EpicDisplay {
   url: string | null;
 }
 
-type GroupingsDoc = Record<string, Grouping>;
-
 function stripToLegacy(g: {
   label: string | null;
   url: string | null;
@@ -65,20 +63,6 @@ export function getGrouping(_cluster: string, groupingId: string): Grouping | nu
   try {
     const g = dbGetGrouping(db, groupingId);
     return g ? stripToLegacy(g) : null;
-  } finally {
-    db.close();
-  }
-}
-
-/** All groupings for a cluster (id -> Grouping). */
-export function allGroupings(cluster: string): GroupingsDoc {
-  ensureDataDir();
-  const db = openCatalogue(CATALOGUE_PATH());
-  try {
-    const rows = dbListGroupings(db, { cluster });
-    const out: GroupingsDoc = {};
-    for (const g of rows) out[g.groupingId] = stripToLegacy(g);
-    return out;
   } finally {
     db.close();
   }

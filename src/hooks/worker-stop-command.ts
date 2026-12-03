@@ -81,14 +81,12 @@ export async function workerStopCommand(): Promise<number> {
     const mode = selfCheckMode();
     ensureDataDir();
     const db = openCatalogue(CATALOGUE_PATH());
-    let registered = false;
     let pointerContext: string | null = null;
     let sidecarSessionId: string | null = null;
     try {
       // Only self-report for a registered session (has a role); a bare/foreign session is a no-op.
       const row = getRow(db, id);
       if (row?.role) {
-        registered = true;
         // The self-check is a role-authored `stop-context` hook fragment (file-presence keyed).
         // A role that authors one gets a self-check; a role that doesn't, doesn't.
         // Continuation-Stop guard applies only to `inline` mode (it's the mode that re-prompts
@@ -134,17 +132,6 @@ export async function workerStopCommand(): Promise<number> {
       process.stdout.write(JSON.stringify({
         hookSpecificOutput: { hookEventName: "Stop", additionalContext: pointerContext },
       }) + "\n");
-    }
-    // Repaint the tab on turn-end so it reflects whatever this turn changed (PR merged, parked,
-    // lifecycle flip, …). SessionStart alone painted once and then drifted; Stop keeps it fresh
-    // every turn. Best-effort + late (db already closed): a paint miss never fails the hook.
-    if (registered) {
-      try {
-        const { pushRenderOps } = await import("../catalogue/sync-tabs.ts");
-        pushRenderOps(id);
-      } catch {
-        /* fail-open — the tab just stays as last painted */
-      }
     }
   } catch {
     // fail-open

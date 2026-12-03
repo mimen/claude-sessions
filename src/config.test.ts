@@ -18,14 +18,8 @@ test("missing config falls back to defaults", () => {
   expect(result.ok).toBe(true);
   if (!result.ok) return;
   expect(result.value.store.path).toBe(DEFAULT_STORE_PATH);
-  expect(result.value.resume.target).toBe("auto");
   expect(result.value.routing.registry).toBe(LOCATION_REGISTRY_PATH());
   expect(result.value.routing.hosts).toBe(HOST_REGISTRY_PATH());
-  expect(result.value.titler.concurrency).toBe(3);
-  expect(result.value.inference.engine).toBe("auto");
-  expect(result.value.inference.codex.binary).toBe("codex");
-  expect(result.value.inference.claude.binary).toBe("claude");
-  expect(result.value.inference.claude.model).toBe("haiku");
 });
 
 test("explicit host label wins without consulting platform identity", () => {
@@ -129,25 +123,12 @@ test("omitted non-Darwin host label uses Node hostname", () => {
   expect(result.value.host.label).toBe("ccs-linux-host");
 });
 
-test("inference engine can be forced in config", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ccs-"));
-  const path = join(dir, "config.toml");
-  writeFileSync(path, `[inference]\nengine = "claude"\n[inference.claude]\nmodel = "sonnet"\n`);
-  const result = loadConfig(path);
-  rmSync(dir, { recursive: true, force: true });
-
-  expect(result.ok).toBe(true);
-  if (!result.ok) return;
-  expect(result.value.inference.engine).toBe("claude");
-  expect(result.value.inference.claude.model).toBe("sonnet");
-});
-
 test("user values override defaults and ~ expands", () => {
   const dir = mkdtempSync(join(tmpdir(), "ccs-"));
   const path = join(dir, "config.toml");
   writeFileSync(
     path,
-    `[store]\npath = "~/custom-store"\n[resume]\ntarget = "cmux"\n[routing]\nregistry = "~/locations.toml"\nhosts = "~/hosts.toml"\n[titler]\nconcurrency = 6\n`,
+    `[store]\npath = "~/custom-store"\n[routing]\nregistry = "~/locations.toml"\nhosts = "~/hosts.toml"\n`,
   );
   const result = loadConfig(path);
   rmSync(dir, { recursive: true, force: true });
@@ -155,16 +136,14 @@ test("user values override defaults and ~ expands", () => {
   expect(result.ok).toBe(true);
   if (!result.ok) return;
   expect(result.value.store.path).toBe(join(homedir(), "custom-store"));
-  expect(result.value.resume.target).toBe("cmux");
   expect(result.value.routing.registry).toBe(join(homedir(), "locations.toml"));
   expect(result.value.routing.hosts).toBe(join(homedir(), "hosts.toml"));
-  expect(result.value.titler.concurrency).toBe(6);
 });
 
-test("invalid enum value is rejected", () => {
+test("invalid value type is rejected", () => {
   const dir = mkdtempSync(join(tmpdir(), "ccs-"));
   const path = join(dir, "config.toml");
-  writeFileSync(path, `[resume]\ntarget = "nonsense"\n`);
+  writeFileSync(path, `[store]\npath = 5\n`);
   const result = loadConfig(path);
   rmSync(dir, { recursive: true, force: true });
 

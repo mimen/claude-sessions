@@ -45,9 +45,9 @@ import { getRow } from "./db-queries.ts";
 import { setCustomTitle, setRole, setProject, setCluster, setGusWork, setWorkUnitId, setStatusLine, setParked, setParent, setKey, setCompleted, setArchived, setSaved, setMeta, setStage, setEnrichment, setSessionEpic } from "./db-mutations.ts";
 import { validateStageTransition } from "./stage-schema.ts";
 import { EnrichmentPayloadSchema, validateEnrichment } from "./enrichment-schema.ts";
-import { loadEnrichmentLocations, locationKeySet } from "../enrich/locations.ts";
+import { loadLocationRegistry } from "../locations/registry.ts";
 import { resolveRole } from "../roles/role-files.ts";
-import { CATALOGUE_PATH, ensureDataDir } from "../paths.ts";
+import { CATALOGUE_PATH, LOCATION_REGISTRY_PATH, ensureDataDir } from "../paths.ts";
 import { recomposeForSession } from "../board/recompose.ts";
 
 const STRING_OR_NULL_FIELDS: Record<string, (db: any, sid: string, v: string | null, now: string) => void> = {
@@ -189,9 +189,9 @@ export function sessionFieldsCommand(args: string[]): number {
         if (!parsed.success) {
           reject(`ccs session-fields: enrichment: ${z.prettifyError(parsed.error)}`);
         }
-        // The same coherence check the enrich command applies, against this machine's registry —
-        // otherwise an external writer could store a location key that resolves to nothing here.
-        const problem = validateEnrichment(parsed.data, locationKeySet(loadEnrichmentLocations()));
+        // Check against this machine's registry, so a writer cannot store a location key that
+        // resolves to nothing here.
+        const problem = validateEnrichment(parsed.data, activeLocationKeys());
         if (problem) {
           reject(`ccs session-fields: enrichment: ${problem}`);
         }
@@ -276,4 +276,11 @@ export function sessionFieldsCommand(args: string[]): number {
   recomposeForSession(sid);
   console.log(JSON.stringify({ sessionId: sid, applied }));
   return 0;
+}
+
+/** Keys of this machine's active launch locations; empty when no readable registry exists. */
+function activeLocationKeys(): ReadonlySet<string> {
+  const registry = loadLocationRegistry(LOCATION_REGISTRY_PATH());
+  if (!registry.ok) return new Set();
+  return new Set(registry.value.locations.filter((location) => location.status === "active").map((location) => location.key));
 }

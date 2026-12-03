@@ -11,7 +11,7 @@ import { allRolesFromFiles } from "../roles/role-files.ts";
  * so tree can't show them together; membership is by `system`, and this renders it).
  *
  * Pure: takes already-resolved members, returns a structured map. The caller does the
- * catalogue/index reads + liveness probe and the printing.
+ * catalogue/index reads and the printing.
  */
 
 /** A cluster member with the facts the map shows. */
@@ -26,12 +26,11 @@ export interface ClusterMember {
   readonly prNumber: number | null;
   readonly prRepo: string | null;
   readonly lifecycle: string; // idle | parked | saved | completed
-  readonly live: boolean;
 }
 
 export interface ClusterMap {
   readonly cluster: string;
-  readonly counts: { total: number; core: number; fleet: number; live: number; retired: number };
+  readonly counts: { total: number; core: number; fleet: number; retired: number };
   /** Members grouped: "core" (the star/support roles) then per-role fleet groups. Each
    * group shows one primary per work-unit; `folded` maps a primary's sessionId to the
    * older same-PR sibling sessions it stands in for (shown under it with --expand). */
@@ -75,12 +74,11 @@ export function isCoreRole(role: string | null): boolean {
   return LEGACY_CORE_ROLES.has(role);
 }
 
-/** Build a member view from a catalogue row + its index-resolved cwd/resumeId + liveness. */
+/** Build a member view from a catalogue row + its index-resolved cwd/resumeId. */
 export function toMember(
   row: CatalogueRow,
   cwd: string | null,
   resumeId: string | null,
-  live: boolean,
 ): ClusterMember {
   return {
     sessionId: row.sessionId,
@@ -93,7 +91,6 @@ export function toMember(
     prNumber: row.prNumber,
     prRepo: row.prRepo,
     lifecycle: lifecycleOf(row),
-    live,
   };
 }
 
@@ -129,16 +126,14 @@ export function buildClusterMap(cluster: string, members: ClusterMember[]): Clus
     total: members.length,
     core: members.filter((m) => isCoreRole(m.role)).length,
     fleet: members.filter((m) => !isCoreRole(m.role)).length,
-    live: members.filter((m) => m.live).length,
     retired: members.filter((m) => m.lifecycle === "completed" || m.lifecycle === "archived").length,
   };
   return { cluster, counts, groups };
 }
 
-/** Live first, then by PR number / title for a stable, skimmable order. */
+/** By PR number / title for a stable, skimmable order. */
 function sortMembers(ms: ClusterMember[]): ClusterMember[] {
   return [...ms].sort((a, b) => {
-    if (a.live !== b.live) return a.live ? -1 : 1;
     const an = a.prNumber ?? Number.MAX_SAFE_INTEGER;
     const bn = b.prNumber ?? Number.MAX_SAFE_INTEGER;
     if (an !== bn) return an - bn;
@@ -147,8 +142,8 @@ function sortMembers(ms: ClusterMember[]): ClusterMember[] {
 }
 
 /** A PR/work-unit can span several sessions (build + rebase + diagnose). The map
- * shows ONE primary per unit (live wins, else first) and folds the rest into a
- * "+N older" note, mirroring resume's one-worker-per-unit rule. Returns the primary
+ * shows ONE primary per unit (the first in sort order) and folds the rest into a
+ * "+N older" note. Returns the primary
  * members plus, per unit, how many siblings were folded. */
 export interface FoldedGroup {
   role: string;
@@ -171,7 +166,6 @@ function foldByUnit(members: ClusterMember[]): { primaries: ClusterMember[]; fol
   const primaries: ClusterMember[] = [];
   const folded = new Map<string, ClusterMember[]>(); // primary sessionId -> the folded siblings
   for (const group of byUnit.values()) {
-    // primary: a live one if any, else the first (already sorted live-first).
     const sorted = sortMembers(group);
     const primary = sorted[0];
     if (!primary) continue; // unit with no members can't happen, but satisfies strict null
@@ -185,13 +179,13 @@ function foldByUnit(members: ClusterMember[]): { primaries: ClusterMember[]; fol
  * sessions are listed indented under their primary instead of a "(+N)" note. */
 export function renderClusterMap(map: ClusterMap, expand = false): string {
   const dot = (m: ClusterMember): string =>
-    m.lifecycle === "completed" || m.lifecycle === "archived" ? "✔" : m.lifecycle === "saved" ? "▪" : m.live ? "●" : "○";
+    m.lifecycle === "completed" || m.lifecycle === "archived" ? "✔" : m.lifecycle === "saved" ? "▪" : "○";
   const lines: string[] = [];
   const c = map.counts;
   lines.push(
-    `cluster: ${map.cluster}  —  ${c.total} members (${c.core} core · ${c.fleet} fleet) · ${c.live} live · ${c.retired} retired`,
+    `cluster: ${map.cluster}  —  ${c.total} members (${c.core} core · ${c.fleet} fleet) · ${c.retired} retired`,
   );
-  lines.push(`  ● live   ○ idle/not-open   ▪ Saved   ✔ Done`);
+  lines.push(`  ○ active   ▪ Saved   ✔ Done`);
   for (const g of map.groups) {
     lines.push("");
     lines.push(`  [${g.kind}] ${g.role}  (${g.members.length})`);
@@ -229,7 +223,6 @@ export interface ClusterMemberJson {
   role: string;
   kind: "core" | "fleet";
   title: string | null;
-  live: boolean;
   lifecycle: string; // idle | parked | saved | completed
   prNumber: number | null;
   prRepo: string | null;
@@ -245,16 +238,13 @@ export interface ClusterMemberJson {
 /**
  * Machine-readable projection of the cluster map (`ccs cluster <c> --json`), for AGENTS to consume
  * their roster deterministically each tick instead of grep-parsing the rendered tree. Flattens the
- * `folded` Map into per-member `folds[]`, and adds a `needsAttention` roll-up: closed sessions that
- * hold IN-FLIGHT work (not retired, not live) — the "work won't get done unless reopened" signal a
- * control loop can surface. Pure — same inputs as renderClusterMap.
+ * `folded` Map into per-member `folds[]`, and adds a `metadataGaps` roll-up. Pure — same inputs as
+ * renderClusterMap.
  */
 export function clusterMapToJson(map: ClusterMap): {
   cluster: string;
   counts: ClusterMap["counts"];
   members: ClusterMemberJson[];
-  /** Fleet members that are NOT live and NOT retired — in-flight work with no running session. */
-  closedWithWork: ClusterMemberJson[];
   /** Non-retired fleet members MISSING metadata a sensor should have filled — no gusWork (the
    * work-item) or no groupingId (the epic). A control loop surfaces/backfills these agentically
    * (the born-with-PR-facts, epic-attached-later gap; ADR-0027/0076). */
@@ -265,7 +255,7 @@ export function clusterMapToJson(map: ClusterMap): {
     for (const m of g.members) {
       members.push({
         sessionId: m.sessionId, role: m.role, kind: g.kind, title: m.title,
-        live: m.live, lifecycle: m.lifecycle, prNumber: m.prNumber, prRepo: m.prRepo,
+        lifecycle: m.lifecycle, prNumber: m.prNumber, prRepo: m.prRepo,
         gusWork: m.gusWork, groupingId: m.groupingId, cwd: m.cwd, resumeId: m.resumeId,
         folds: (g.folded.get(m.sessionId) ?? []).map((s) => s.sessionId),
       });
@@ -276,7 +266,6 @@ export function clusterMapToJson(map: ClusterMap): {
     && m.lifecycle !== "saved"
     && m.lifecycle !== "completed"
     && m.lifecycle !== "archived";
-  const closedWithWork = members.filter((m) => active(m) && !m.live);
   const metadataGaps = members
     .filter(active)
     .map((m) => {
@@ -286,5 +275,5 @@ export function clusterMapToJson(map: ClusterMap): {
       return { ...m, missing };
     })
     .filter((m) => m.missing.length > 0);
-  return { cluster: map.cluster, counts: map.counts, members, closedWithWork, metadataGaps };
+  return { cluster: map.cluster, counts: map.counts, members, metadataGaps };
 }

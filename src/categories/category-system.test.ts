@@ -8,14 +8,11 @@ import { loadLocationRegistry } from "../locations/registry.ts";
 import {
   getAllCategoryAssignments,
   getCategoryAssignment,
-  getCategoryAttemptState,
-  recordCategoryAttemptFailure,
   resolveEffectiveCategory,
   setCategory,
 } from "./assignment.ts";
 import { classifyCategory } from "./classify.ts";
 import { loadCategoryRegistry, validateCategoryDeployment, type CategoryRegistry } from "./registry.ts";
-import { categoryStaleness } from "./staleness.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -150,19 +147,6 @@ test("category schema migration is numbered and idempotent", () => {
   db.close();
 });
 
-test("category attempts have an independent bounded exponential backoff", () => {
-  const db = openCatalogue(":memory:", { materialize: false });
-  ensure(db, "root");
-  const start = new Date("2026-08-07T00:00:00Z");
-  for (let index = 0; index < 7; index++) recordCategoryAttemptFailure(db, "root", new Error(`failure ${index}`), start);
-  expect(getCategoryAttemptState(db, "root")).toEqual({
-    attempts: 5,
-    nextAttemptAt: "2026-08-07T04:00:00.000Z",
-    lastError: "failure 6",
-  });
-  db.close();
-});
-
 describe("atomic category assignment", () => {
   test("rejects nonexistent and auxiliary storage while explicit resolution writes the retained root", () => {
     const db = openCatalogue(":memory:", { materialize: false });
@@ -263,9 +247,4 @@ test("category-neutral location permits lower-precedence workspace classificatio
   expect(locations.ok).toBeTrue();
   if (!locations.ok) return;
   expect(classifyCategory({ registry: registry(), locations: locations.value, locationKey: "neutral", cwd: "/vault/Workspaces/Assistant/repo" })).toMatchObject({ status: "resolved", value: { slug: "ai-systems", source: "path" } });
-});
-
-test("category staleness filters unrelated tags and includes classifier drift", () => {
-  const assignment = { sessionId: "root", slug: "ai-systems", source: "path" as const, confidence: 1, classifierVersion: "0.9.0", classifiedAt: "2026-08-07T00:00:00Z", manualLock: false, evidence: null, failedWrite: null, attempts: 0, nextAttemptAt: null };
-  expect(categoryStaleness({ assignment, tags: ["Artist", "domain:ai-systems"], registry: registry() })).toEqual({ stale: true, reasons: ["category-version-drift"], needsModelFallback: false });
 });

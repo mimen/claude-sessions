@@ -445,18 +445,18 @@ describe("session title", () => {
 
 describe("session lifecycle", () => {
   for (const lifecycle of ["complete", "save"] as const) {
-    test(`${lifecycle} records lifecycle and enrichment without a workspace close`, async () => {
-      await withRoot(async () => {
-        const calls: string[] = [];
+    test(`${lifecycle} records the catalogue lifecycle`, async () => {
+      await withRoot(async (root) => {
         const sid = "33333333-3333-4333-8333-333333333333";
-        const rc = await sessionCommand([lifecycle, sid], {
-          recordFinish: (sessionId, recorded) => {
-            calls.push(`${sessionId}:${recorded}`);
-            return { status: "recorded", sessionId, enrichmentWarning: null };
-          },
-        });
-        expect(rc).toBe(0);
-        expect(calls).toEqual([`${sid}:${lifecycle}`]);
+        seedSession(root, sid);
+        expect(await sessionCommand([lifecycle, sid])).toBe(0);
+        const db = openCatalogue(join(root, "cache", "catalogue.db"));
+        const row = db.query("SELECT completed, saved FROM catalogue WHERE session_id = $sid").get({ $sid: sid }) as {
+          completed: number;
+          saved: number;
+        };
+        db.close();
+        expect(row).toEqual(lifecycle === "complete" ? { completed: 1, saved: 0 } : { completed: 0, saved: 1 });
       });
     });
   }

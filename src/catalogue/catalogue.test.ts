@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { openCatalogue } from "./db-schema.ts";
 import { childrenOf, getRow, getTags, lifecycleOf, parentEdges, sessionsForEntity } from "./db-queries.ts";
 import { addTag, setArchived, setCompleted, setCustomTitle, setParent, setParked, setSaved } from "./db-mutations.ts";
-import { describe as dispo } from "./disposition.ts";
 
 /**
  * Post-ADR-0089 v33: catalogue holds only per-run session state. Identity attributes (role,
@@ -86,18 +85,6 @@ test("parentEdges: only rows with a parent, as (sessionId, parentId) pairs", () 
     { sessionId: "a", parentId: "root" },
     { sessionId: "b", parentId: "root" },
   ]);
-});
-
-test("disposition combines lifecycle × liveness", () => {
-  expect(dispo("idle", true).label).toBe("active");
-  expect(dispo("idle", false).label).toBe("idle");
-  expect(dispo("parked", false).label).toBe("parked");
-  const po = dispo("parked", true);
-  expect(po.label).toBe("parked·open");
-  expect(po.nudge).toBe(true);
-  expect(dispo("archived", false).hidden).toBe(true);
-  expect(dispo("saved", false).hidden).toBe(true);
-  expect(dispo("completed", true).nudge).toBe(true);
 });
 
 test("catalogue survives reopen (durable file semantics)", () => {

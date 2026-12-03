@@ -6,7 +6,6 @@ import { sessionsForIdentity } from "./identities.ts";
 import { openIndex } from "../index/schema.ts";
 import { sessionById } from "../index/index.ts";
 import { humanText } from "../parse.ts";
-import { openSessionIds } from "../cmux/liveness.ts";
 import { formatCost } from "../cost.ts";
 import { formatAge } from "../store.ts";
 
@@ -17,7 +16,7 @@ import { formatAge } from "../store.ts";
  * each transcript by hand.
  *
  * Separate from `lineage.ts` (which is the compose-predecessors HELPER used by hooks for
- * rehydration). This one is the CLI-facing view. Shares humanText + open-session semantics.
+ * rehydration). This one is the CLI-facing view. Shares humanText.
  *
  * Salvaged from origin/master 6a91202 (which used a `role` axis; we use `identity_key`).
  */
@@ -190,18 +189,15 @@ export async function identityLineage(
     console.log(`No session bodies attached to identity ${key}.`);
     return 0;
   }
-  const open = openSessionIds();
-
   console.log(
     `identity ${key} — ${bodies.length} bod${bodies.length === 1 ? "y" : "ies"} in succession:`,
   );
   for (const [i, b] of bodies.entries()) {
-    const live = open.has(b.sessionId) ? " ●" : "";
     const title = b.title ?? "(not indexed on this host)";
     const detail = b.path
       ? `  ${day(b.firstTs)} → ${day(b.lastTs)} (${formatAge(b.lastTs)})  ${b.msgCount}m  ${formatCost(b.costUSD) || "$0"}`
       : "";
-    console.log(`${i + 1}. ${b.sessionId.slice(0, 8)}… ${title}${detail}${live}`);
+    console.log(`${i + 1}. ${b.sessionId.slice(0, 8)}… ${title}${detail}`);
   }
 
   const query = searchQuery?.trim();

@@ -47,8 +47,6 @@ export const DB_PATH = () => join(DATA_DIR(), "index.db");
 export const CATALOGUE_PATH = () => join(DATA_DIR(), "catalogue.db");
 /** Skills DB: machine-wide skill registry + usage cache (rebuildable) + user tags. */
 export const SKILLS_DB_PATH = () => join(DATA_DIR(), "skills.db");
-/** Small JSON of remembered UI prefs (e.g. last TUI view), so the browser reopens as left. */
-export const PREFS_PATH = () => join(runtimeRoot(), "prefs.json");
 
 /** Runtime-only ownership files for the on-demand native-session catalogue daemon. */
 const RUN_DIR = () => join(runtimeRoot(), "run");

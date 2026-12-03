@@ -88,9 +88,7 @@ const SlotsSchema = z.object({
   auto_compact: z.number().int().positive().optional(),
 });
 
-const DefaultsSchema = z.object({
-  enrich_model: z.string().min(1).optional(),
-});
+const DefaultsSchema = z.object({});
 
 /**
  * One paid plan. Off means every model whose id starts with one of `models` leaves every active
@@ -260,18 +258,11 @@ function applySubscriptions(registry: ModelRegistry, path: string): Result<Model
     }
     nextSlots[launcher] = next as LauncherSlots;
   }
-  let enrich = registry.defaults.enrich_model;
-  if (enrich !== undefined) {
-    const swapped = swap(enrich, "defaults.enrich_model");
-    if (!swapped.ok) return swapped;
-    enrich = swapped.value;
-  }
   return ok({
     ...registry,
     model: active,
     off,
     slots: nextSlots,
-    defaults: { ...registry.defaults, ...(enrich !== undefined ? { enrich_model: enrich } : {}) },
   });
 }
 
@@ -557,16 +548,8 @@ export function priceFor(
   return resolveByPrefix(registry, model, (row) => row.price);
 }
 
-export function colorOf(registry: ModelRegistry, model: string): string | null {
-  return resolveByPrefix(registry, model, (row) => row.color);
-}
-
 export function labelOf(registry: ModelRegistry, model: string): string | null {
   return resolveByPrefix(registry, model, (row) => row.label);
-}
-
-export function shortOf(registry: ModelRegistry, model: string): string | null {
-  return resolveByPrefix(registry, model, (row) => row.short);
 }
 
 /** Canonical ids CCS accepts for a fresh managed birth, compatibility rows included. */
@@ -585,11 +568,6 @@ export function activeDeclarationReplacements(registry: ModelRegistry): Readonly
 
 export function slots(registry: ModelRegistry, launcher: string): LauncherSlots | null {
   return registry.slots[launcher] ?? null;
-}
-
-/** The model enrichment runs on when no caller names one. */
-export function enrichModel(registry: ModelRegistry): string | null {
-  return registry.defaults.enrich_model ?? null;
 }
 
 /** The rows every picker stars, in registry order: `picker = true` and not superseded. */

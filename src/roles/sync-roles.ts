@@ -2,7 +2,7 @@
  * `ccs sync-roles` — apply the materialization reconcile (ADR-0022/0034, revised by ADR-0074).
  *
  * ADR-0074: per-role skills + commands are NO LONGER materialized into ~/.claude (they're
- * discovered project-level from the role's cwd/.claude/). Only GLOBAL hooks + statusline are
+ * discovered project-level from the role's cwd/.claude/). Only GLOBAL hooks are
  * materialized into ~/.claude/settings.json. This sync PRUNES any existing ccs-managed skill/
  * command symlinks (cleanup of the old model), but creates NONE (desiredLinksForRoles → []).
  *
@@ -32,10 +32,8 @@ import {
 } from "./materialize.ts";
 import {
   mergeManagedHooks,
-  mergeManagedStatusline,
   MANAGED_TAG,
   type DesiredHook,
-  type StatusLineSetting,
 } from "./hook-materialize.ts";
 
 const CLAUDE_DIR = join(homedir(), ".claude");
@@ -52,14 +50,6 @@ const GLOBAL_HOOKS: ReadonlyArray<{ name: string; event: string }> = [
   { name: "session-start", event: "SessionStart" },
   { name: "stop", event: "Stop" },
 ];
-
-/** The ccs-managed statusLine setting, materialized unconditionally: the `ccs statusline`
- * command self-filters (a non-worker session prints a plain cwd default), so there's no per-role
- * enrollment to compute — a role that wants a rich line ships a `.ccs-hooks/statusline.json`,
- * which the resolver reads at render time (ADR-0027/0048). */
-export function desiredStatusline(ccsBin = "ccs"): StatusLineSetting {
-  return { type: "command", command: `${ccsBin} statusline` };
-}
 
 /**
  * The GLOBAL ccs-managed hook entries — one per global hook, unconditional. They're global +
@@ -113,8 +103,6 @@ export interface SyncResult {
   pruned: number;
   collisions: string[];
   hooks: number;
-  /** true iff a role wants the ccs statusline but the user has their own (we never clobber it). */
-  statuslineBlocked: boolean;
   dryRun: boolean;
 }
 
@@ -126,14 +114,12 @@ export function planSyncRoles(claudeDir = CLAUDE_DIR): ReconcilePlan {
 }
 
 /** Apply the reconcile: create/prune symlinks + rewrite the manifest. Roles come from files
- * (ADR-0050); the GLOBAL hooks + statusline are materialized unconditionally (ADR-0048 model A).
+ * (ADR-0050); the GLOBAL hooks are materialized unconditionally (ADR-0048 model A).
  * ADR-0074: skills/commands are no longer created (desiredLinksForRoles → []), but we prune any
  * EXISTING ccs-managed skill/command symlinks from the prior model (one-time cleanup). */
 export function syncRoles(opts: { dryRun?: boolean; hooks?: boolean } = {}): SyncResult {
   const plan = planSyncRoles();
   const hookEntries = desiredHooks();
-  const statusline = desiredStatusline();
-  let statuslineBlocked = false;
   if (!opts.dryRun) {
     for (const link of plan.create) {
       mkdirSync(dirname(link.linkPath), { recursive: true });
@@ -160,37 +146,33 @@ export function syncRoles(opts: { dryRun?: boolean; hooks?: boolean } = {}): Syn
       }
     }
     writeManifest(plan.nextManifest);
-    // Hooks + statusLine are written into the GLOBAL settings.json (ADR-0018/0027 — role-dir
+    // Hooks are written into the GLOBAL settings.json (ADR-0018/0027 — role-dir
     // settings don't resolve; ccs instrumentation fires everywhere + self-filters by role).
-    // Opt-in (opts.hooks) since it touches the user's settings; the managed-merges preserve
-    // the user's own hooks + statusLine.
-    if (opts.hooks) statuslineBlocked = writeHookSettings(hookEntries, statusline);
+    // Opt-in (opts.hooks) since it touches the user's settings; the managed merge preserves
+    // the user's own hooks.
+    if (opts.hooks) writeHookSettings(hookEntries);
   }
   return {
     created: plan.create.length,
     pruned: plan.prune.length,
     collisions: plan.collisions,
     hooks: opts.hooks ? hookEntries.length : 0,
-    statuslineBlocked,
     dryRun: !!opts.dryRun,
   };
 }
 
-/** Atomically merge ccs's managed hooks + statusLine into ~/.claude/settings.json (preserves
- * the user's own hooks + statusLine). Returns true iff a user statusLine blocked ours. */
-function writeHookSettings(desired: DesiredHook[], statusline: StatusLineSetting | null): boolean {
+/** Atomically merge ccs's managed hooks into ~/.claude/settings.json (preserves the user's own). */
+function writeHookSettings(desired: DesiredHook[]): void {
   let settings: Record<string, unknown> = {};
   try {
     settings = JSON.parse(readFileSync(SETTINGS_PATH, "utf8"));
   } catch {
     settings = {}; // missing/unreadable -> start fresh (rare; user usually has one)
   }
-  const withHooks = mergeManagedHooks(settings, desired);
-  const { settings: merged, collision } = mergeManagedStatusline(withHooks, statusline);
+  const merged = mergeManagedHooks(settings, desired);
   const tmp = SETTINGS_PATH + ".tmp";
   writeFileSync(tmp, JSON.stringify(merged, null, 2) + "\n");
   // atomic replace so a crash never leaves settings.json half-written
   const { renameSync } = require("node:fs") as typeof import("node:fs");
   renameSync(tmp, SETTINGS_PATH);
-  return collision;
 }

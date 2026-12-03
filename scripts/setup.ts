@@ -32,15 +32,7 @@ if (shim.ok) {
 
 if (!(await hubInstall())) process.exitCode = 1;
 
-console.log("\nDependency check:");
-const deps: Array<[string, string]> = [
-  ["claude", "required — resume launches `claude --resume`"],
-  ["codex", "optional — generates titles for sessions Claude Code didn't title"],
-  ["cmux", "optional — resume opens a named cmux workspace when reachable"],
-];
-for (const [bin, why] of deps) {
-  console.log(`  ${has(bin) ? "✓" : "✗"} ${bin.padEnd(7)} ${why}`);
-}
+console.log(`\nDependency check:\n  ${has("claude") ? "✓" : "✗"} claude  required — the shim launches \`claude\``);
 
-console.log("\nNext: run `ccs` to browse and resume your sessions.");
-console.log("Tip: `ccs reindex --titles` (cron-friendly) pre-builds the index + titles.");
+console.log("\nNext: run `ccs ls` to list your sessions.");
+console.log("Tip: `ccs reindex` (cron-friendly) refreshes the index.");

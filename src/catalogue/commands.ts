@@ -9,7 +9,6 @@ import { openIndex } from "../index/schema.ts";
 import { expandSessionId, sessionById, titleOf, usageOf, listByRecency, type SessionUsage } from "../index/index.ts";
 import { buildCostRollup, type SessionCostRollup } from "../index/cost-rollup.ts";
 import { formatCost, formatTokens } from "../cost.ts";
-import { pushCmuxRename } from "../cmux/liveness.ts";
 import { resolveRole } from "../roles/role-files.ts";
 import { validateStageTransition } from "./stage-schema.ts";
 import { recomposeForSession } from "../board/recompose.ts";
@@ -117,39 +116,10 @@ export function setExistingSessionLifecycle(
       return { status: "ok", value: lifecycleOf(getRow(db!, sessionId)) };
     })();
   } catch (error) {
-    (options.logger ?? log).warn("sidebar lifecycle catalogue mutation failed", {
+    (options.logger ?? log).warn("lifecycle catalogue mutation failed", {
       operation: "lifecycle",
       sessionId,
       action,
-      cataloguePath: context.path,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return { status: "catalogue-unreadable" };
-  } finally {
-    db?.close();
-  }
-}
-
-/** Record a refused recommendation without creating a catalogue row for an unknown session. */
-export function declineExistingSessionRecommendation(
-  sessionId: string,
-  recommendation: string,
-  options: CatalogueCommandOptions = {},
-): CatalogueMutationOutcome<void> {
-  const context = commandContext(options);
-  let db: ReturnType<typeof openCatalogue> | null = null;
-  try {
-    context.ensure();
-    db = context.open(context.path);
-    if (getRow(db, sessionId) === null) return { status: "not-found" };
-    db.query("UPDATE catalogue SET enrichment_declined = $recommendation WHERE session_id = $sessionId")
-      .run({ $recommendation: recommendation, $sessionId: sessionId });
-    return { status: "ok", value: undefined };
-  } catch (error) {
-    (options.logger ?? log).warn("sidebar recommendation catalogue mutation failed", {
-      operation: "decline-recommendation",
-      sessionId,
-      recommendation,
       cataloguePath: context.path,
       error: error instanceof Error ? error.message : String(error),
     });
@@ -344,8 +314,7 @@ export function rename(sessionArg: string | undefined, name: string | undefined)
   const db = openCatalogue(CATALOGUE_PATH());
   try {
     setCustomTitle(db, id, name.trim(), now());
-    const pushed = pushCmuxRename(id, name.trim());
-    console.log(`renamed → ${name.trim()}${pushed ? " (cmux synced)" : " (cmux not open / not synced)"}`);
+    console.log(`renamed → ${name.trim()}`);
   } finally {
     db.close();
   }
@@ -498,9 +467,8 @@ export function status(sessionArg: string | undefined, value: string | undefined
     console.error('usage: ccs status [<session-id>|.] "<short freeform line>" | --off');
     return 1;
   }
-  // Keep tabs readable: clamp to ONE line so the sidebar description never wraps. Newlines are
-  // collapsed to spaces first so a two-line value truncates cleanly (rather than showing the first
-  // line only). 50 chars is the visible budget in the sidebar at typical widths.
+  // Clamp to ONE short line. Newlines are collapsed to spaces first so a two-line value truncates
+  // cleanly (rather than showing the first line only).
   const line = off ? null : value!.trim().replace(/\s+/g, " ").slice(0, 50);
   ensureDataDir();
   const db = openCatalogue(CATALOGUE_PATH());

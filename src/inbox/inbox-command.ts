@@ -6,7 +6,6 @@
  *   ccs inbox pending <identity_key>              List pending messages (JSON)
  *   ccs inbox drain   <identity_key>              Drain (atomic; returns messages)
  *   ccs inbox history <identity_key>              All messages (pending + drained)
- *   ccs inbox bump    <identity_key> [--note "…"] Wake the identity's live session via cmux
  *
  * Legacy addressing (pre-refactor engine callers) still accepted:
  *   --cluster <c> --role <r> --work-unit <w>
@@ -14,11 +13,9 @@
  * scripts migrate to explicit identity_keys in step 9.
  */
 import { openCatalogue } from "../catalogue/db-schema.ts";
-import { getRow, deriveIdentityKey } from "../catalogue/db-queries.ts";
+import { deriveIdentityKey } from "../catalogue/db-queries.ts";
 import { CATALOGUE_PATH, ensureDataDir } from "../paths.ts";
 import { drainForIdentity, historyForIdentity, pendingForIdentity, sendMessage } from "./inbox-db.ts";
-import { liveBridge } from "../cmux/live.ts";
-import { planBump, wakeSurface } from "./bump.ts";
 import type { Database } from "bun:sqlite";
 
 function stamp(): string {
@@ -76,7 +73,7 @@ function resolveIdentityKey(args: string[]): string | null {
       if (!a.includes("=")) i++; // skip its adjacent value
       continue;
     }
-    // Skip subcommand tokens (send/pending/drain/history/bump) — the caller already sliced
+    // Skip subcommand tokens (send/pending/drain/history) — the caller already sliced
     // args past the subcommand, so a bare positional here IS the key.
     return a;
   }
@@ -101,7 +98,6 @@ export function inboxCommand(args: string[]): number {
       case "pending": return doPending(db, args.slice(1));
       case "drain":   return doDrain(db, args.slice(1));
       case "history": return doHistory(db, args.slice(1));
-      case "bump":    return doBump(db, args.slice(1));
       case "--help":
       case "-h":
       case "help":    return usage(0);
@@ -121,7 +117,6 @@ function usage(rc = 1): number {
   console.error("  ccs inbox pending <key>                       list pending");
   console.error("  ccs inbox drain   <key>                       drain (atomic)");
   console.error("  ccs inbox history <key>                       all messages");
-  console.error("  ccs inbox bump    <key> [--note=\"…\"]           wake live session");
   console.error("");
   console.error("  Legacy addressing (still accepted):");
   console.error("    --cluster c --role r --work-unit w");
@@ -182,36 +177,4 @@ function doHistory(db: Database, args: string[]): number {
   const rows = historyForIdentity(db, key);
   console.log(JSON.stringify({ status: "OK", count: rows.length, messages: rows }));
   return 0;
-}
-
-function doBump(db: Database, args: string[]): number {
-  const key = resolveIdentityKey(args);
-  if (!key) {
-    console.error("ccs inbox bump: need <identity_key>");
-    return 1;
-  }
-  const note = anyFlag(args, "note") ?? "";
-  const sids = db.query(
-    "SELECT session_id FROM catalogue WHERE identity_key = $k",
-  ).all({ $k: key }) as { session_id: string }[];
-  if (sids.length === 0) {
-    console.error(`ccs inbox bump: no sessions attached to identity ${key}`);
-    return 1;
-  }
-  const bridge = liveBridge();
-  if (!bridge.readable) {
-    console.log(JSON.stringify({ status: "no-liveness-signal", identity_key: key, woke: 0 }));
-    return 1;
-  }
-  let woke = 0;
-  for (const { session_id } of sids) {
-    const row = getRow(db, session_id);
-    if (!row) continue;
-    const plan = planBump(bridge, row.resumeId ?? session_id);
-    if (plan.wake && plan.surfaceRef && wakeSurface(plan.surfaceRef, note || `[ccs] new inbox message`)) {
-      woke++;
-    }
-  }
-  console.log(JSON.stringify({ status: woke > 0 ? "OK" : "no-live-surface", identity_key: key, woke }));
-  return woke > 0 ? 0 : 1;
 }

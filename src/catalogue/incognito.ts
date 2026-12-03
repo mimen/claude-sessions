@@ -1,4 +1,3 @@
-import type { Database } from "bun:sqlite";
 import type { CatalogueRow } from "./db-schema.ts";
 
 /**
@@ -27,17 +26,3 @@ export function isIncognito(row: Pick<CatalogueRow, "incognito"> | null | undefi
  */
 export const NOT_INCOGNITO_SQL = "c.incognito IS NOT 1";
 
-/**
- * Every incognito session id, for callers that must filter the INDEX.
- *
- * The index and the catalogue are separate SQLite files and the flag lives only in the latter, so a
- * query over `sessions` cannot join to it. Callers holding both databases resolve the set here and
- * pass it down. Cheap by construction: the partial index on `incognito = 1` means this reads only
- * the handful of rows it returns.
- */
-export function incognitoSessionIds(catalogue: Database): ReadonlySet<string> {
-  const rows = catalogue
-    .query("SELECT session_id AS sessionId FROM catalogue WHERE incognito = 1")
-    .all() as Array<{ sessionId: string }>;
-  return new Set(rows.map((row) => row.sessionId));
-}

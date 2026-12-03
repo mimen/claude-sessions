@@ -14,14 +14,14 @@ import { err, ok, type Result } from "../result.ts";
  * Everything else in this tool is additive or reversible: `archive` and `complete` set a bit and
  * explicitly leave the transcript alone. This deletes, and it cannot be undone, so the module is
  * built around one property: **a destroy either completes or changes nothing.** The manifest is
- * resolved and every live process is closed before a single file is unlinked, because the failure
- * this exists to prevent is a half-destroyed session that reads as gone but is not.
+ * resolved before a single file is unlinked, because the failure this exists to prevent is a
+ * half-destroyed session that reads as gone but is not.
  *
  * What it deliberately does NOT touch:
  *
  *   - Identities. An identity outlives its sessions by design and is shared between them; deleting
  *     one because its last vessel died would remove a longer-lived thing than the caller named.
- *   - cmux's own logs, `~/.ccs/backups/*.db`, and system logs. Rewriting a live append-only file
+ *   - Logs cmux left behind, `~/.ccs/backups/*.db`, and system logs. Rewriting a live append-only file
  *     another process holds open risks corrupting it. These are reported instead, so the command's
  *     output is never read as a stronger guarantee than it can make.
  */
@@ -35,8 +35,6 @@ export interface SessionFootprint {
   readonly directories: readonly string[];
   /** Per-session sidecar files ccs itself writes. */
   readonly files: readonly string[];
-  /** True when the session still has a live cmux embodiment. */
-  readonly live: boolean;
   /** Present when the session belongs to an identity, which destroy will NOT remove. */
   readonly identityKey: string | null;
 }
@@ -44,8 +42,6 @@ export interface SessionFootprint {
 export interface DestroyManifest {
   /** The named session first, then every descendant, deepest last. */
   readonly footprints: readonly SessionFootprint[];
-  /** Sessions that would be closed before deletion. */
-  readonly liveSessionIds: readonly string[];
   /** Identities left behind, with the directories that keep holding their prose. */
   readonly survivingIdentities: readonly string[];
 }
@@ -57,14 +53,12 @@ export interface DestroyOutcome {
   readonly detachedChildren: number;
 }
 
-/** Injected so tests can drive the whole command without a real cmux or a real store. */
+/** Injected so tests can drive the whole command without a real store. */
 export interface DestroyEnvironment {
   readonly store: string;
   readonly tasks: string;
   readonly ccsRoot: string;
   readonly claudeHome: string;
-  liveSessionIds(): Promise<ReadonlySet<string>>;
-  closeSession(sessionId: string): Promise<boolean>;
 }
 
 export function productionEnvironment(): DestroyEnvironment {
@@ -73,15 +67,6 @@ export function productionEnvironment(): DestroyEnvironment {
     tasks: DEFAULT_TASKS_PATH,
     ccsRoot: runtimeRoot(),
     claudeHome: join(process.env.HOME ?? homedir(), ".claude"),
-    liveSessionIds: async () => {
-      const { openSessionIds } = await import("../cmux/liveness.ts");
-      return openSessionIds();
-    },
-    closeSession: async (sessionId) => {
-      const { closeSessionWorkspace } = await import("../cmux/close-current.ts");
-      const outcome = await closeSessionWorkspace(sessionId, true);
-      return outcome.status === "closed";
-    },
   };
 }
 
@@ -132,11 +117,10 @@ export function footprintOf(
   index: Database | null,
   catalogue: Database,
   env: DestroyEnvironment,
-  live: ReadonlySet<string>,
 ): SessionFootprint {
   // The id is joined into the paths below, so "." or ".." would name tasks/ or the root above it.
   if (sessionId === "" || sessionId === "." || sessionId === ".." || /[/\\\0]/.test(sessionId)) {
-    return { sessionId, transcripts: [], directories: [], files: [], live: false, identityKey: null };
+    return { sessionId, transcripts: [], directories: [], files: [], identityKey: null };
   }
   const indexed = index ? sessionById(index, sessionId) : null;
   const transcripts = existingPaths([
@@ -169,24 +153,21 @@ export function footprintOf(
     transcripts,
     directories,
     files,
-    live: live.has(sessionId),
     identityKey: row?.identityKey ?? null,
   };
 }
 
-export async function buildManifest(
+export function buildManifest(
   catalogue: Database,
   index: Database | null,
   rootSessionId: string,
   env: DestroyEnvironment,
-): Promise<DestroyManifest> {
-  const live = await env.liveSessionIds();
+): DestroyManifest {
   const footprints = resolveSubtree(catalogue, rootSessionId).map((sessionId) =>
-    footprintOf(sessionId, index, catalogue, env, live),
+    footprintOf(sessionId, index, catalogue, env),
   );
   return {
     footprints,
-    liveSessionIds: footprints.filter((f) => f.live).map((f) => f.sessionId),
     survivingIdentities: [
       ...new Set(footprints.map((f) => f.identityKey).filter((key): key is string => key !== null)),
     ],
@@ -196,11 +177,8 @@ export async function buildManifest(
 /**
  * Execute a resolved manifest.
  *
- * Ordering is the contract. Every live workspace is closed FIRST and a single failure aborts before
- * anything is deleted, because a running `claude` owns its transcript and re-flushes it each turn:
- * unlinking underneath a live process produces a resurrected file and a destroy that quietly did
- * not happen. Rows go last so that if the process dies mid-run, the catalogue still points at the
- * wreckage rather than forgetting it existed.
+ * Ordering is the contract. Files go first and rows go last, so that if the process dies mid-run,
+ * the catalogue still points at the wreckage rather than forgetting it existed.
  */
 export async function executeDestroy(
   catalogue: Database,
@@ -209,15 +187,6 @@ export async function executeDestroy(
   env: DestroyEnvironment,
   now: string,
 ): Promise<Result<DestroyOutcome, Error>> {
-  for (const sessionId of manifest.liveSessionIds) {
-    if (!(await env.closeSession(sessionId))) {
-      return err(new Error(
-        `refusing to destroy: could not close the live workspace for ${sessionId}. ` +
-        "Nothing was deleted.",
-      ));
-    }
-  }
-
   let filesRemoved = 0;
   for (const footprint of manifest.footprints) {
     for (const path of [...footprint.transcripts, ...footprint.files]) {
@@ -269,8 +238,8 @@ export async function executeDestroy(
 /**
  * Surfaces destroy does not own, named so its report is never read as more than it is.
  *
- * cmux holds its logs open and append-only; rewriting one to scrub lines risks corrupting another
- * tool's live state. The ccs backups exist precisely to survive mistakes like a mis-aimed destroy,
+ * cmux's logs are append-only and may survive from when it hosted sessions; rewriting one to scrub
+ * lines risks corrupting another tool's state. The ccs backups exist precisely to survive mistakes like a mis-aimed destroy,
  * so removing them would defeat their purpose for every OTHER session.
  */
 export function survivingSurfaces(env: DestroyEnvironment): string[] {

@@ -7,13 +7,12 @@
  *   ccs session list                                (alias for `ccs ls`, rewritten in cli.ts)
  *   ccs session set <id> --identity=<key> [--title="…"] [--parent=<id>] [--parked=<task>]
  *   ccs session unset <id> --identity | --title | --parent | --parked
- *   ccs session title <id> "text"                   same as --title but also cmux tab sync
+ *   ccs session title <id> "text"                   same as --title
  *   ccs session complete <id> | save <id>           session lifecycle (distinct from identity)
- *   ccs session new <--top-level|--child-of <uuid|.>> [flags]  delegates to legacy new-session
- *   ccs session bump <id> [--note "…"]              wake a specific session
+ *   ccs session new <--top-level|--child-of <uuid|.>> <--print-id|--inline> [flags]
  *
  * Old top-level commands (rename, mark, key, parent, project, role, gus-work, epic, status,
- * name, stage, meta, meta-set, set-cluster, system, new-session, new, bump-session) still work
+ * name, stage, meta, meta-set, set-cluster, system, new-session, new) still work
  * — they're used by hooks/skills and get swept in step 10. This noun is the new PREFERRED
  * surface; the old ones become deprecation candidates once the sweep lands.
  */
@@ -27,11 +26,9 @@ import { expandSessionId, sessionById } from "../index/index.ts";
 import type { Database } from "bun:sqlite";
 import { getIdentity } from "./identities.ts";
 import { registerShimBirth, rename, setExistingSessionLifecycle, type SessionLifecycleAction } from "./commands.ts";
-import { newSession, preflightNewSession } from "../resume/new-session.ts";
+import { newSession } from "../resume/new-session.ts";
 import { destroyCommand, incognitoCommand } from "./destroy-command.ts";
-import { pushCmuxRename } from "../cmux/liveness.ts";
 import { getAllCategoryAssignments, resolveEffectiveCategory } from "../categories/assignment.ts";
-import { recordFinishLifecycle, type RecordFinishOutcome } from "../cmux/finish-current.ts";
 
 function now(): string {
   return new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -61,14 +58,7 @@ function resolveSessionId(sIdOrDot: string | undefined): string | null {
   return env ?? null;
 }
 
-export interface SessionCommandDependencies {
-  readonly recordFinish?: (sessionId: string, lifecycle: "complete" | "save") => RecordFinishOutcome;
-}
-
-export async function sessionCommand(
-  args: string[],
-  dependencies: SessionCommandDependencies = {},
-): Promise<number> {
+export async function sessionCommand(args: string[]): Promise<number> {
   const sub = args[0];
   if (!sub) return usage();
   switch (sub) {
@@ -76,19 +66,17 @@ export async function sessionCommand(
     case "adopt":    return doAdopt(args.slice(1));
     case "unset":    return doUnset(args.slice(1));
     case "title":    return doTitle(args.slice(1));
-    case "complete": return doFinishLifecycle(args.slice(1), "complete", dependencies);
-    case "save": return doFinishLifecycle(args.slice(1), "save", dependencies);
+    case "complete": return doLifecycle(args.slice(1), "complete");
+    case "save": return doLifecycle(args.slice(1), "save");
     case "uncomplete": return doLifecycle(args.slice(1), "uncomplete");
     case "unsave": return doLifecycle(args.slice(1), "unsave");
     // Compatibility aliases retain their terminal meaning.
-    case "archive": return doFinishLifecycle(args.slice(1), "complete", dependencies);
+    case "archive": return doLifecycle(args.slice(1), "complete");
     case "unarchive": return doLifecycle(args.slice(1), "uncomplete");
     case "destroy": return await destroyCommand(args.slice(1));
     case "incognito": return incognitoCommand(args.slice(1));
     case "new":      return newSession(args.slice(1));
-    case "preflight": return preflightNewSession(args.slice(1));
     case "shim-register": return doShimRegister(args.slice(1));
-    case "bump":     return await doBump(args.slice(1));
     case "--help":
     case "-h":
     case "help":     return usage(0);
@@ -104,16 +92,15 @@ function usage(rc = 1): number {
   console.error("  ccs session adopt <id> --identity=<key>         attach an indexed transcript to a pre-existing identity");
   console.error("  ccs session set <id> --identity=<key> [--title=\"…\"] [--parent=<id>] [--parked=<task>]  (catalogued only)");
   console.error("  ccs session unset <id> --identity|--title|--parent|--parked");
-  console.error("  ccs session title <id> \"text\"                   set title + sync cmux tab");
+  console.error("  ccs session title <id> \"text\"                   set title");
   console.error("  ccs session complete|save|uncomplete|unsave <id>");
-  console.error("  ccs session new <--top-level|--child-of <uuid|.>> [flags]  mint id + launch claude");
+  console.error("  ccs session new <--top-level|--child-of <uuid|.>> <--print-id|--inline> [flags]");
+  console.error("    --print-id reserves the id and prints it; launch it yourself with claude --session-id <id>");
+  console.error("    --inline launches the session in this terminal");
   console.error("    --location=<key> resolves a curated cwd/title/harness before birth; cannot combine with --cwd");
-  console.error("    --host=<canonical-host> places a top-level location birth through registered SSH + local cmux");
   console.error("    --model=<canonical-id> derives the launcher; --require-capability=<name> is repeatable");
-  console.error("    --json returns a detached launch receipt with full session id, route, and workspace ref");
   console.error("    --identity=<key> requires matching --cluster=<c> and --role=<r>; legacy PR/GUS birth remains available");
-  console.error("  ccs session bump <id> [--note=\"…\"]              wake this session's cmux tab");
-  console.error("  ccs session incognito [<id>|.] [--off]          hide from every listing; never enriched or quoted elsewhere");
+  console.error("  ccs session incognito [<id>|.] [--off]          hide from every listing; never quoted elsewhere");
   console.error("  ccs session destroy <id|.> [--confirm <id>]     IRREVERSIBLE: erase the session and its subtree from disk");
   console.error("    bare invocation prints the manifest and deletes nothing; --confirm must retype the id exactly");
   return rc;
@@ -183,8 +170,6 @@ function doRead(idArg: string, rest: string[]): number {
           const where = enrichment.suggestedLocation || enrichment.suggestedCwd || "(unspecified)";
           console.log(`  belongs in:   ${where}`);
         }
-      } else {
-        console.log(`  enrichment:   never enriched · ccs enrich ${sid.slice(0, 8)}`);
       }
       return 0;
     }
@@ -381,7 +366,6 @@ function doSet(rest: string[]): number {
   } finally {
     db.close();
   }
-  if (flags.title !== undefined) pushCmuxRename(sid, flags.title.trim());
   console.log(JSON.stringify({ status: "OK", session_id: sid, changes: fields.map((field) => `${field}=${flags[field]}`) }));
   return 0;
 }
@@ -460,31 +444,6 @@ function doTitle(rest: string[]): number {
   return rename(sid, text);
 }
 
-async function doFinishLifecycle(
-  rest: string[],
-  lifecycle: "complete" | "save",
-  dependencies: SessionCommandDependencies,
-): Promise<number> {
-  const { positional } = parseFlags(rest);
-  const sid = resolveSessionId(positional[0]);
-  if (!sid) {
-    console.error("ccs session: missing <session-id>");
-    return 1;
-  }
-  const outcome = (dependencies.recordFinish ?? recordFinishLifecycle)(sid, lifecycle);
-  if (outcome.status !== "recorded") {
-    console.error(`ccs session: ${outcome.error.message}`);
-    return 1;
-  }
-  if (outcome.enrichmentWarning) console.error(`ccs session: warning: ${outcome.enrichmentWarning}`);
-  console.log(JSON.stringify({
-    status: "OK",
-    session_id: sid,
-    lifecycle: lifecycle === "complete" ? "completed" : "saved",
-  }));
-  return 0;
-}
-
 function doLifecycle(rest: string[], action: SessionLifecycleAction): number {
   const { positional } = parseFlags(rest);
   const sid = resolveSessionId(positional[0]);
@@ -499,17 +458,4 @@ function doLifecycle(rest: string[], action: SessionLifecycleAction): number {
   }
   console.error(`ccs session: ${outcome.status}`);
   return 1;
-}
-
-async function doBump(rest: string[]): Promise<number> {
-  const { flags, positional } = parseFlags(rest);
-  const sid = resolveSessionId(positional[0]);
-  if (!sid) {
-    console.error("ccs session bump: missing <session-id>");
-    return 1;
-  }
-  const { bumpSessionCommand } = await import("../inbox/bump-session-command.ts");
-  const relayed = [sid];
-  if (flags.note !== undefined) relayed.push("--note", flags.note);
-  return bumpSessionCommand(relayed);
 }

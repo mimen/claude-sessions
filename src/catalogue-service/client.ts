@@ -9,7 +9,6 @@ import { type Result, err, ok } from "../result.ts";
 import type {
   CatalogueErrorCode,
   CatalogueHealthResult,
-  CatalogueMutationResult,
   CatalogueProtocolError,
   CatalogueRefreshResult,
   CatalogueShutdownResult,
@@ -219,9 +218,8 @@ export function getCatalogueHealth(
 
 export function refreshCatalogueAuthority(options: {
   readonly force: boolean;
-  readonly titles: boolean;
 }): Promise<Result<CatalogueRefreshResult, CatalogueClientError>> {
-  const timeoutMs = options.titles ? 0 : catalogueRefreshTimeoutMs();
+  const timeoutMs = catalogueRefreshTimeoutMs();
   const bounded = timeoutMs > 0;
   return requestJson<CatalogueRefreshResult>("/_control/refresh", {
     method: "POST",
@@ -233,29 +231,6 @@ export function refreshCatalogueAuthority(options: {
     timeoutMs,
     retryOnTransportError: !bounded,
     terminateServiceOnTimeout: bounded,
-  });
-}
-
-export function saveCatalogueTitle(
-  sessionId: string,
-  title: string,
-): Promise<Result<CatalogueMutationResult, CatalogueClientError>> {
-  return requestJson<CatalogueMutationResult>("/_control/title", {
-    method: "POST",
-    body: { sessionId, title },
-    autoStart: true,
-    timeoutMs: 120_000,
-  });
-}
-
-export function recordCatalogueTitleFailure(
-  sessionId: string,
-): Promise<Result<CatalogueMutationResult, CatalogueClientError>> {
-  return requestJson<CatalogueMutationResult>("/_control/title-failure", {
-    method: "POST",
-    body: { sessionId },
-    autoStart: true,
-    timeoutMs: 120_000,
   });
 }
 

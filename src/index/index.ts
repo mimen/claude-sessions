@@ -324,71 +324,6 @@ function compareTranscriptFiles(a: StoredSessionFile, b: StoredSessionFile): num
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
-/** A Session needing a generated Title, with the skeleton to feed the Titler. */
-export interface TitleCandidate {
-  readonly sessionId: string;
-  readonly skeleton: string;
-}
-
-/**
- * Sessions that need a Codex Title: no native title, attempts under the cap, and either
- * never titled or grown substantially since the last titling (staleness: >1.5× messages).
- */
-export function titleCandidates(db: Database, maxAttempts: number): TitleCandidate[] {
-  return db
-    .query(
-      `SELECT session_id AS sessionId, skeleton FROM sessions
-       WHERE native_title IS NULL
-         AND is_subagent = 0
-         AND title_attempts < $max
-         AND skeleton <> ''
-         AND (
-           codex_title IS NULL
-           OR (title_msg_count IS NOT NULL AND msg_count > title_msg_count * 1.5)
-         )
-       ORDER BY last_ts DESC NULLS LAST`,
-    )
-    .all({ $max: maxAttempts }) as TitleCandidate[];
-}
-
-/** Persist a generated Title, stamp the message count at titling, and refresh the FTS row. */
-export function saveCodexTitle(db: Database, sessionId: string, title: string): void {
-  db.exec("BEGIN IMMEDIATE;");
-  try {
-    db.query(
-      `UPDATE sessions
-       SET codex_title = $title, title_msg_count = msg_count, title_attempts = 0
-       WHERE session_id = $id`,
-    ).run({ $id: sessionId, $title: title });
-
-    // Resolved FTS title = native (none here, by definition) → codex title.
-    db.query("DELETE FROM sessions_fts WHERE rowid = (SELECT rowid FROM sessions WHERE session_id = $id)")
-      .run({ $id: sessionId });
-    db.query(
-      `INSERT INTO sessions_fts (rowid, session_id, title, skeleton)
-       SELECT rowid, session_id, $title, skeleton FROM sessions WHERE session_id = $id`,
-    ).run({ $id: sessionId, $title: title });
-    // Title sorting is part of catalogue protocol v1. Invalidate generation-bound cursors whenever
-    // a titler-owned visible value changes, even when the source file itself is unchanged.
-    db.query(
-      `UPDATE catalogue_source_status
-       SET generation = generation + 1, indexed_at = $now
-       WHERE singleton = 1`,
-    ).run({ $now: new Date().toISOString() });
-    db.exec("COMMIT;");
-  } catch (cause) {
-    db.exec("ROLLBACK;");
-    throw cause;
-  }
-}
-
-/** Record a failed titling attempt so a stuck Session eventually stops being retried. */
-export function recordTitleFailure(db: Database, sessionId: string): void {
-  db.query(
-    "UPDATE sessions SET title_attempts = title_attempts + 1 WHERE session_id = $id",
-  ).run({ $id: sessionId });
-}
-
 type RawRow = Omit<SessionRow, "isSubagent" | "costByModel" | "models" | "shadowPaths"> & {
   isSubagent: number;
   costByModelJson: string;
@@ -504,24 +439,6 @@ export function costOf(db: Database, sessionId: string): number {
   return row?.costUSD ?? 0;
 }
 
-/**
- * Summed cost of one Session's subagent runs. Subagent rows key their parent by the parent's
- * INTERNAL sessionId, so we match on both the given id and its resume_id (they differ for
- * resumed/forked sessions).
- */
-export function subagentCostOf(db: Database, sessionId: string): number {
-  const row = db
-    .query(
-      `SELECT SUM(cost_usd) AS usd FROM sessions
-       WHERE is_subagent = 1 AND parent_session_id IN (
-         SELECT resume_id FROM sessions WHERE session_id = $id
-         UNION SELECT $id
-       )`,
-    )
-    .get({ $id: sessionId }) as { usd: number | null };
-  return row.usd ?? 0;
-}
-
 /** Map of parent Session id → summed cost of its subagent runs (agent-*.jsonl files). */
 export function subagentCosts(db: Database): Map<string, number> {
   const rows = db
@@ -575,14 +492,6 @@ export function titleOf(db: Database, sessionId: string): string | null {
     )
     .get({ $id: sessionId }) as { title: string } | null;
   return row?.title ?? null;
-}
-
-/** The stored skeleton for a Session (first/last turns) — the preview-pane content peek. */
-export function getSkeleton(db: Database, sessionId: string): string {
-  const row = db
-    .query("SELECT skeleton FROM sessions WHERE session_id = $id")
-    .get({ $id: sessionId }) as { skeleton: string } | null;
-  return row?.skeleton ?? "";
 }
 
 /** FTS search over title + skeleton, ranked, returning full rows. */

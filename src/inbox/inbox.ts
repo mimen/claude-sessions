@@ -2,14 +2,13 @@
  * Durable per-identity file inbox (ADR-0023/0033) — the proven event-watch design ported
  * from lib/session_inbox.py.
  *
- * Message content must not depend on cmux keystrokes landing in a busy composer: senders
- * WRITE content to disk (atomic), cmux is only a wake nudge (ADR-0028). Delivery is durable
- * and independent of whether the recipient is running.
+ * Senders WRITE content to disk (atomic). Delivery is durable and independent of whether the
+ * recipient is running.
  *
  * Protocol: atomic write → move-on-drain (read + move to processed/ in one step) → processed/
  * retained as the audit trail. Idempotent (a moved message is never returned again); the
  * atomic move is also the concurrency guard for a doubled embodiment (ADR-0032). Pure file
- * I/O over a caller-supplied identity directory; no cmux, no catalogue.
+ * I/O over a caller-supplied identity directory; no catalogue.
  */
 import {
   existsSync,

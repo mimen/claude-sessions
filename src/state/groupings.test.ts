@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   getGrouping,
-  allGroupings,
   allGroupingsAcrossClusters,
   upsertGrouping,
   appendGroupingNote,
@@ -67,14 +66,6 @@ test("shim: appendGroupingNote de-dupes exact repeats + creates the grouping if 
       "flag flipped 2026-05-26",
       "CX deferred to end-of-epic",
     ]);
-  });
-});
-
-test("shim: allGroupings returns every grouping id for a cluster", () => {
-  withRoot(() => {
-    upsertGrouping("pr-watch", "a", { label: "A" }, NOW);
-    upsertGrouping("pr-watch", "b", { label: "B" }, NOW);
-    expect(Object.keys(allGroupings("pr-watch")).sort()).toEqual(["a", "b"]);
   });
 });
 

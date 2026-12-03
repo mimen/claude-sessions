@@ -11,7 +11,7 @@ const USAGE = `usage:
   ccs catalogue-service status [--json]
   ccs catalogue-service check [--json]
   ccs catalogue-service stop
-  ccs catalogue-service refresh [--if-stale] [--titles] [--json]
+  ccs catalogue-service refresh [--if-stale] [--json]
   ccs catalogue-service serve [--idle-timeout-ms <ms>] [--fresh-ms <ms>]`;
 
 function positiveFlag(args: readonly string[], name: string): number | undefined {
@@ -24,13 +24,11 @@ function positiveFlag(args: readonly string[], name: string): number | undefined
 
 export interface CatalogueRefreshCommandOptions {
   readonly force: boolean;
-  readonly titles: boolean;
 }
 
 export function catalogueRefreshCommandOptions(args: readonly string[]): CatalogueRefreshCommandOptions {
   return {
     force: !args.includes("--if-stale"),
-    titles: args.includes("--titles"),
   };
 }
 

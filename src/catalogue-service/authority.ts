@@ -3,18 +3,10 @@ import { relative, resolve, sep } from "node:path";
 import type { Database } from "bun:sqlite";
 import type { Config } from "../config.ts";
 import { openCatalogue } from "../catalogue/db-schema.ts";
-import { buildEngine, resolveEngine } from "../inference/engine.ts";
-import {
-  recordTitleFailure,
-  reindexStore,
-  saveCodexTitle,
-  type ReindexStats,
-} from "../index/index.ts";
+import { reindexStore, type ReindexStats } from "../index/index.ts";
 import { openIndex } from "../index/schema.ts";
 import { type Result, err, ok } from "../result.ts";
 import { scanStore } from "../store.ts";
-import { backfillTitles, type BackfillStats } from "../titler/queue.ts";
-import { createTitler } from "../titler/codex.ts";
 import {
   CATALOGUE_PROTOCOL_VERSION,
   CLAUDE_PROVIDER_INSTANCE_ID,
@@ -59,7 +51,6 @@ export interface CatalogueAuthorityError {
 interface RefreshSummary {
   readonly stats: CatalogueRefreshStats;
   readonly totalBytes: number;
-  readonly titles: BackfillStats | null;
 }
 
 export interface CatalogueAuthorityOptions {
@@ -176,7 +167,7 @@ export class CatalogueAuthority {
     if (status.freshness === "fresh") return ok(status);
 
     if (requireFresh || (status.freshness === "uninitialized" && status.rowCount === 0)) {
-      const refreshed = await this.refresh({ force: false, titles: false });
+      const refreshed = await this.refresh({ force: false });
       if (!refreshed.ok) return refreshed;
       return ok(this.sourceStatus());
     }
@@ -222,7 +213,7 @@ export class CatalogueAuthority {
     if (!prepared.ok) return prepared;
     let verified = this.#verifySource(resumeId, cwd);
     if (!verified.ok && verified.error.code === "source_changed") {
-      const refreshed = await this.refresh({ force: true, titles: false });
+      const refreshed = await this.refresh({ force: true });
       if (!refreshed.ok) return refreshed;
       verified = this.#verifySource(resumeId, cwd);
     }
@@ -236,7 +227,6 @@ export class CatalogueAuthority {
 
   async refresh(options: {
     readonly force: boolean;
-    readonly titles: boolean;
   }): Promise<Result<RefreshSummary, CatalogueAuthorityError>> {
     if (this.#refreshScheduled) {
       clearTimeout(this.#refreshScheduled);
@@ -244,17 +234,16 @@ export class CatalogueAuthority {
     }
     if (!this.#refreshPromise) this.#refreshVisibilityIfChanged();
     const current = this.sourceStatus();
-    if (!options.force && current.freshness === "fresh" && !options.titles) {
+    if (!options.force && current.freshness === "fresh") {
       return ok({
         stats: current.lastRefresh,
         totalBytes: this.#totalBytes(),
-        titles: null,
       });
     }
     if (this.#refreshPromise) {
-      if (!options.force && !options.titles) return this.#refreshPromise;
-      // A stronger maintenance request must not be silently weakened by an existing background
-      // refresh. Run it after the current publication finishes.
+      if (!options.force) return this.#refreshPromise;
+      // A forced refresh must not be silently weakened by an existing background refresh. Run it
+      // after the current publication finishes.
       return this.#refreshPromise.then(() => this.refresh(options));
     }
 
@@ -272,14 +261,12 @@ export class CatalogueAuthority {
 
   async controlRefresh(options: {
     readonly force: boolean;
-    readonly titles: boolean;
   }): Promise<Result<CatalogueRefreshResult, CatalogueAuthorityError>> {
     const refreshed = await this.refresh(options);
     if (!refreshed.ok) return refreshed;
     const spend = this.#db.query("SELECT SUM(cost_usd) AS usd FROM sessions").get() as {
       usd: number | null;
     };
-    const titles = refreshed.value.titles;
     return ok({
       protocolVersion: CATALOGUE_PROTOCOL_VERSION,
       sourceStatus: this.sourceStatus(),
@@ -288,37 +275,7 @@ export class CatalogueAuthority {
       totalCostUSD: spend.usd ?? 0,
       storePath: this.#config.store.path,
       host: this.#config.host.label,
-      titles: titles
-        ? {
-            generated: titles.generated,
-            failed: titles.failed,
-            skippedUnavailable: titles.skippedUnavailable === true,
-          }
-        : null,
     });
-  }
-
-  async saveTitle(sessionId: string, title: string): Promise<Result<void, CatalogueAuthorityError>> {
-    if (this.#refreshPromise) await this.#refreshPromise;
-    const normalized = title.trim();
-    if (!sessionId.trim() || !normalized || normalized.length > 500) {
-      return err(error("bad_request", "Session id and a title of at most 500 characters are required."));
-    }
-    if (!this.#sessionExists(sessionId)) {
-      return err(error("source_not_found", "Cannot title a session that is not indexed."));
-    }
-    saveCodexTitle(this.#db, sessionId, normalized);
-    return ok(undefined);
-  }
-
-  async recordTitleFailure(sessionId: string): Promise<Result<void, CatalogueAuthorityError>> {
-    if (this.#refreshPromise) await this.#refreshPromise;
-    if (!sessionId.trim()) return err(error("bad_request", "Session id is required."));
-    if (!this.#sessionExists(sessionId)) {
-      return err(error("source_not_found", "Cannot update a session that is not indexed."));
-    }
-    recordTitleFailure(this.#db, sessionId);
-    return ok(undefined);
   }
 
   async close(): Promise<void> {
@@ -334,17 +291,16 @@ export class CatalogueAuthority {
     if (this.#refreshScheduled || this.#refreshPromise) return;
     this.#refreshScheduled = setTimeout(() => {
       this.#refreshScheduled = null;
-      void this.refresh({ force: false, titles: false });
+      void this.refresh({ force: false });
     }, 0);
   }
 
   async #runRefresh(options: {
     readonly force: boolean;
-    readonly titles: boolean;
   }): Promise<Result<RefreshSummary, CatalogueAuthorityError>> {
-    if (!options.force && this.sourceStatus().freshness === "fresh" && !options.titles) {
+    if (!options.force && this.sourceStatus().freshness === "fresh") {
       const status = this.sourceStatus();
-      return ok({ stats: status.lastRefresh, totalBytes: this.#totalBytes(), titles: null });
+      return ok({ stats: status.lastRefresh, totalBytes: this.#totalBytes() });
     }
 
     const scan = scanStore(this.#canonicalStore);
@@ -364,19 +320,7 @@ export class CatalogueAuthority {
     });
     this.#catalogueDataVersion = catalogueDataVersionBeforePublication;
 
-    let titles: BackfillStats | null = null;
-    if (options.titles) {
-      const selection = resolveEngine(this.#config);
-      const engine = selection.name ? buildEngine(selection.name, this.#config) : null;
-      const titler = engine ? createTitler(engine) : null;
-      titles = titler
-        ? await backfillTitles(this.#db, titler, {
-            concurrency: this.#config.titler.concurrency,
-            maxAttempts: this.#config.titler.maxAttempts,
-          })
-        : { generated: 0, failed: 0, skippedUnavailable: true };
-    }
-    return ok({ stats, totalBytes, titles });
+    return ok({ stats, totalBytes });
   }
 
   #verifySource(
@@ -586,12 +530,6 @@ export class CatalogueAuthority {
          WHERE singleton = 1`,
       )
       .run({ $now: new Date(this.#now()).toISOString(), $message: message });
-  }
-
-  #sessionExists(sessionId: string): boolean {
-    return this.#db.query("SELECT 1 FROM sessions WHERE session_id = $sessionId").get({
-      $sessionId: sessionId,
-    }) !== null;
   }
 
   #totalBytes(): number {

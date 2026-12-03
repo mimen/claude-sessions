@@ -25,8 +25,6 @@ import {
   permissionModeValidationError,
   resolvePermissionMode,
 } from "../roles/permission-mode.ts";
-import { shellQuote } from "./command.ts";
-import { spawnCmux } from "./spawn-cmux.ts";
 import { launcherEnvironment, type Launcher } from "./launchers.ts";
 import type { BirthModelId } from "./role-model-launch.ts";
 import {
@@ -52,22 +50,13 @@ import {
   loadLocationRegistry,
   locationByKey,
   resolveLocationForHost,
-  validateLocationHostEligibility,
   type LaunchLocation,
 } from "../locations/registry.ts";
 import { type Result, err as resultErr, ok as resultOk } from "../result.ts";
-import {
-  launchRemoteSession,
-  preflightRemoteSession,
-  type RemoteLaunchOutcome,
-  type RemotePreflight,
-  type RemotePreflightRequest,
-  type RemoteSessionRequest,
-} from "./remote-session.ts";
 
 /**
  * `ccs new-session` — mint a session id, bind its catalogue metadata AT BIRTH, then either
- * launch `claude --session-id <id>` or just print the id for an external launcher.
+ * launch `claude --session-id <id>` in this terminal or just print the id for an external launcher.
  *
  * Why this exists: metadata (system / role / kind / phase / …) used to be stapled on AFTER a
  * session already existed — by a Stop hook, by catalogue_sync, or by hand — which meant a
@@ -77,12 +66,11 @@ import {
  * exists before the session is ever indexed), and only THEN launch. Identity is correct from
  * the first turn, and can never be mis-guessed from an external cwd/title.
  *
- * Two modes (see the M3 decision):
- *   - default: mint + LAUNCH `claude --session-id <id> [<prompt>]` in the cwd, inheriting the
- *     TTY (interactive — the human lands in the session). This is the main path.
- *   - `--print-id`: mint + write metadata, print ONLY the id to stdout, do NOT launch. The
- *     fleet launcher (spawn-agent.sh / cmux) takes the id and does its own headless spawn with
- *     `claude --session-id <that id>`. Keeps ccs out of cmux/process management.
+ * Two modes, and the caller must pick one:
+ *   - `--inline`: mint + LAUNCH `claude --session-id <id> [<prompt>]` in the cwd, inheriting the
+ *     TTY (interactive — the human lands in the session).
+ *   - `--print-id`: mint + write metadata, print ONLY the id to stdout, do NOT launch. An external
+ *     launcher takes the id and runs `claude --session-id <that id>` itself.
  */
 
 export interface NewSessionOpts {
@@ -120,8 +108,6 @@ export interface NewSessionOpts {
   cwd?: string;
   /** Curated launch-location key. Resolved before any session id or catalogue row is created. */
   location?: string;
-  /** Canonical placement host. Omitted or current host preserves the local launch path. */
-  host?: string;
   /** Resolved location identity retained for birth metadata. */
   locationKey?: string;
   /** Effective registry/location harness default, retained for pre-birth route compilation. */
@@ -133,9 +119,7 @@ export interface NewSessionOpts {
   permissionMode?: string;
   /** Reserve mode: write metadata + print the id, don't launch. */
   printId: boolean;
-  /** Escape hatch: launch INLINE in the current terminal (Bun.spawnSync, inherits this
-   * surface). Default is DETACHED into a fresh cmux workspace — inline hijacks the caller's
-   * CMUX_SURFACE_ID and rebinds their tab to the new session (ADR-0042). */
+  /** Launch mode: run the session INLINE in the current terminal (Bun.spawnSync, inherits the TTY). */
   inline: boolean;
   /** Launch through a configured launcher when no exact model policy is supplied. */
   via?: string;
@@ -146,8 +130,6 @@ export interface NewSessionOpts {
   /** Born hidden: excluded from every listing, from enrichment, and from other sessions' context.
    * The only path that guarantees no turn of this session was ever sent anywhere. */
   incognito?: boolean;
-  /** Emit a structured local launch receipt. Remote launches always emit their pending receipt. */
-  json?: boolean;
   /** Derived launch provenance for a model-policy role, explicit model, or location default. */
   launchCanonicalModel?: BirthModelId;
   launchModel?: string;
@@ -163,9 +145,9 @@ function prNumberFrom(raw: string | undefined): number | undefined {
 
 const VALUE_FLAGS = new Set([
   "--cluster", "--identity", "--role", "--skill", "--project", "--category", "--key", "--title", "--parent", "--child-of",
-  "--gus-work", "--pr-number", "--pr-repo", "--cwd", "--location", "--host", "--prompt", "--permission-mode", "--via", "--model", "--require-capability",
+  "--gus-work", "--pr-number", "--pr-repo", "--cwd", "--location", "--prompt", "--permission-mode", "--via", "--model", "--require-capability",
 ]);
-const BOOLEAN_FLAGS = new Set(["--print-id", "--top-level", "--inline", "--json", "--incognito"]);
+const BOOLEAN_FLAGS = new Set(["--print-id", "--top-level", "--inline", "--incognito"]);
 
 interface ParsedOptions {
   values: Map<string, string>;
@@ -238,7 +220,6 @@ export function parseOpts(args: string[]): Result<NewSessionOpts> {
     prRepo: values.get("--pr-repo"),
     cwd: values.get("--cwd"),
     location: values.get("--location"),
-    host: values.get("--host"),
     prompt: values.get("--prompt"),
     permissionMode,
     printId: booleans.has("--print-id"),
@@ -248,7 +229,6 @@ export function parseOpts(args: string[]): Result<NewSessionOpts> {
     model: values.get("--model"),
     requiredCapabilities: allValues.get("--require-capability") ?? [],
     incognito: booleans.has("--incognito"),
-    json: booleans.has("--json"),
   });
 }
 
@@ -275,254 +255,11 @@ export function applyLocationDefaults(opts: NewSessionOpts, loadedConfig?: Confi
   return resultOk(resolved.value);
 }
 
-export interface NewSessionPreflightReceipt {
-  readonly status: "ready";
-  readonly host: string;
-  readonly location: {
-    readonly key: string;
-    readonly name: string;
-    readonly cwd: string;
-  };
-  readonly route: ExactBirthRoute;
-  readonly required_capabilities: readonly string[];
-}
-
-/** Validate one loose top-level birth on this machine without reserving a session or creating a workspace. */
-export function preflightNewSession(args: string[]): number {
-  const parsed = parseOpts(args);
-  if (!parsed.ok) {
-    console.error(`ccs session preflight: ${parsed.error.message}`);
-    return 2;
-  }
-  const opts = parsed.value;
-  if (!opts.topLevel || opts.childOf) {
-    console.error("ccs session preflight: require --top-level without --child-of");
-    return 2;
-  }
-  if (!opts.location) {
-    console.error("ccs session preflight: require --location");
-    return 2;
-  }
-  if (opts.cwd || opts.inline || opts.printId || opts.identity || opts.cluster || opts.role || opts.project || opts.key) {
-    console.error("ccs session preflight: only loose top-level location births are supported");
-    return 2;
-  }
-
-  const config = loadConfig();
-  if (!config.ok) {
-    console.error(`ccs session preflight: ${config.error.message}`);
-    return 2;
-  }
-  if (opts.host && !sameCanonicalHost(opts.host, config.value.host.label)) {
-    console.error(
-      `ccs session preflight: reached host "${config.value.host.label}", expected "${opts.host}"`,
-    );
-    return 2;
-  }
-
-  const location = applyLocationDefaults(opts, config.value);
-  if (!location.ok) {
-    console.error(`ccs session preflight: ${location.error.message}`);
-    return 2;
-  }
-  if (!location.value) {
-    console.error("ccs session preflight: require --location");
-    return 2;
-  }
-
-  const hosts = loadHostRegistry(config.value.routing.hosts);
-  if (!hosts.ok) {
-    console.error(`ccs session preflight: ${hosts.error.message}`);
-    return 2;
-  }
-  const host = activeHostByCanonicalName(hosts.value, config.value.host.label);
-  if (!host) {
-    console.error(`ccs session preflight: current host "${config.value.host.label}" is not active in the host registry`);
-    return 2;
-  }
-  const capabilities = validateHostCapabilities(host, opts.requiredCapabilities ?? []);
-  if (!capabilities.ok) {
-    console.error(`ccs session preflight: ${capabilities.error.message}`);
-    return 2;
-  }
-
-  const route = resolveBirthRoute({
-    model: opts.model,
-    via: opts.via,
-    locationKey: location.value.key,
-    defaultHarness: opts.locationDefaultHarness,
-    defaultModel: opts.locationDefaultModel,
-  });
-  if (!route.ok) {
-    console.error(`ccs session preflight: ${route.error.message}`);
-    return 2;
-  }
-
-  const receipt: NewSessionPreflightReceipt = {
-    status: "ready",
-    host: host.name,
-    location: {
-      key: location.value.key,
-      name: location.value.name,
-      cwd: location.value.cwd,
-    },
-    route: route.value.exact,
-    required_capabilities: opts.requiredCapabilities ?? [],
-  };
-  console.log(JSON.stringify(receipt));
-  return 0;
-}
-
-export interface RoutedRemoteSessionRequest extends RemoteSessionRequest {
-  readonly model?: BirthModelId;
-  readonly requiredCapabilities?: readonly string[];
-}
-
-export interface RemoteSessionDependencies {
-  readonly preflight: (request: RemotePreflightRequest) => Result<RemotePreflight>;
-  readonly launch: (request: RoutedRemoteSessionRequest) => RemoteLaunchOutcome;
-}
-
-const DEFAULT_REMOTE_SESSION_DEPENDENCIES: RemoteSessionDependencies = {
-  preflight: preflightRemoteSession,
-  launch: launchRemoteSession,
-};
-
-function sameCanonicalHost(left: string, right: string): boolean {
-  return left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase();
-}
-
 function recordExactLaunch(opts: NewSessionOpts, route: ExactBirthRoute): void {
   if (!route.model || !route.launchModel) return;
   opts.launchCanonicalModel = route.model;
   opts.launchModel = route.launchModel;
   opts.launchLauncher = route.launcher;
-}
-
-function unsupportedRemoteBirthOption(opts: NewSessionOpts): string | null {
-  if (opts.inline) return "remote --host placement owns target-side --inline; do not pass --inline locally";
-  if (opts.printId) return "remote --host placement does not support --print-id until the session-ID receipt seam lands";
-  if (opts.cwd) return "remote --host placement requires --location and cannot use a source-side --cwd";
-  if (opts.identity || opts.cluster || opts.role || opts.project || opts.key || opts.gusWork || opts.prNumber || opts.prRepo) {
-    return "remote --host placement currently supports loose top-level location births only";
-  }
-  return null;
-}
-
-/** Place one top-level managed body on a registered remote host without reserving anything locally. */
-export function launchRemoteNewSession(
-  opts: NewSessionOpts,
-  config: Config,
-  dependencies: RemoteSessionDependencies = DEFAULT_REMOTE_SESSION_DEPENDENCIES,
-): number {
-  const targetHost = opts.host?.trim();
-  if (!targetHost) {
-    console.error("ccs new-session: --host requires a canonical host name");
-    return 2;
-  }
-  if (!opts.location) {
-    console.error("ccs new-session: remote --host placement requires --location");
-    return 2;
-  }
-  const intentError = resolveLaunchIntent(opts);
-  if (intentError) {
-    console.error(`ccs new-session: ${intentError}`);
-    return 2;
-  }
-  if (!opts.topLevel) {
-    console.error("ccs new-session: remote --host placement currently supports --top-level only");
-    return 2;
-  }
-  const optionError = unsupportedRemoteBirthOption(opts);
-  if (optionError) {
-    console.error(`ccs new-session: ${optionError}`);
-    return 2;
-  }
-
-  const hosts = loadHostRegistry(config.routing.hosts);
-  if (!hosts.ok) {
-    console.error(`ccs new-session: ${hosts.error.message}`);
-    return 2;
-  }
-  const host = activeHostByCanonicalName(hosts.value, targetHost);
-  if (!host) {
-    console.error(`ccs new-session: unknown or inactive remote host "${targetHost}"`);
-    return 2;
-  }
-  const capabilities = validateHostCapabilities(host, opts.requiredCapabilities ?? []);
-  if (!capabilities.ok) {
-    console.error(`ccs new-session: ${capabilities.error.message}`);
-    return 2;
-  }
-
-  const locations = loadLocationRegistry(config.routing.registry);
-  if (!locations.ok) {
-    console.error(`ccs new-session: ${locations.error.message}`);
-    return 2;
-  }
-  const location = locationByKey(locations.value, opts.location);
-  if (!location) {
-    console.error(`ccs new-session: unknown launch location "${opts.location}"`);
-    return 2;
-  }
-  const eligible = validateLocationHostEligibility(location, host.name);
-  if (!eligible.ok) {
-    console.error(`ccs new-session: ${eligible.error.message}`);
-    return 2;
-  }
-  const defaults = effectiveLocationDefaults(locations.value, location);
-  const exactRoute = compileExactBirthRoute({
-    model: opts.model,
-    via: opts.via,
-    locationKey: location.key,
-    defaultHarness: defaults.defaultHarness,
-    defaultModel: defaults.defaultModel,
-  });
-  if (!exactRoute.ok) {
-    console.error(`ccs new-session: ${exactRoute.error.message}`);
-    return 2;
-  }
-  recordExactLaunch(opts, exactRoute.value);
-
-  const creator = resolveNewSessionCreator(process.env);
-  if (!creator.ok) {
-    console.error(`ccs new-session: ${creator.error.message}`);
-    return 2;
-  }
-  const preflight = dependencies.preflight({
-    targetHost: host.name,
-    sshAlias: host.sshAlias,
-    locationKey: location.key,
-    route: exactRoute.value,
-    via: opts.via,
-    model: exactRoute.value.model,
-    requiredCapabilities: opts.requiredCapabilities ?? [],
-  });
-  if (!preflight.ok) {
-    console.error(`ccs new-session: ${preflight.error.message}`);
-    return 2;
-  }
-
-  const outcome = dependencies.launch({
-    targetHost: host.name,
-    sshAlias: host.sshAlias,
-    locationKey: location.key,
-    title: opts.title ?? preflight.value.locationName,
-    prompt: opts.prompt,
-    permissionMode: opts.permissionMode,
-    via: opts.via,
-    model: exactRoute.value.model ?? undefined,
-    requiredCapabilities: opts.requiredCapabilities ?? [],
-    creatorKind: creator.value.kind,
-    creatorRef: creator.value.ref,
-    remoteCwd: preflight.value.cwd,
-  });
-  console.log(JSON.stringify(outcome.receipt, null, 2));
-  if (!outcome.ok) {
-    console.error(`ccs new-session: ${outcome.error.message}`);
-    return 2;
-  }
-  return 0;
 }
 
 /** Validate explicit-birth flags that must not be filled by role defaults. */
@@ -749,6 +486,12 @@ export function resolveNewSessionPermissionMode(
     ?? (roleDef?.kind === "loop" ? "acceptEdits" : null);
 }
 
+/** Minimal POSIX shell quoting for the printed launch command. */
+function shellQuote(arg: string): string {
+  if (/^[A-Za-z0-9_./:-]+$/.test(arg)) return arg;
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
 /** Build the launch invocation. Prompt (if any) is a trailing positional arg. `binary` comes
  * from the `--via` launcher; default is plain `claude`. */
 export function buildLaunchArgv(id: string, opts: NewSessionOpts, binary = "claude"): string[] {
@@ -772,7 +515,6 @@ export function launchEnvironmentOverrides(
     (entry) => entry.length > 0 && entry !== shimDirectory,
   );
   environment.PATH = [shimDirectory, ...pathEntries].join(delimiter);
-  // A detached cmux shell may inherit these from its parent outside the explicit env prefix.
   // Empty values are treated as absent and cannot attribute descendants to the prior birth.
   environment.CCS_CREATOR_KIND = "";
   environment.CCS_CREATOR_REF = "";
@@ -837,38 +579,29 @@ export function validateSpawn(opts: NewSessionOpts, roleDef: RoleDef | null): st
   return null;
 }
 
-export interface NewSessionLaunchControls {
-  /** Focus the fresh detached cmux workspace as part of creation. */
-  readonly focus?: boolean;
-  /** Observe the exact local detached-launch receipt without parsing console output. */
-  readonly onLocalLaunch?: (receipt: LocalLaunchReceipt) => void;
-}
-
-export function newSession(
-  args: string[],
-  remoteDependencies: RemoteSessionDependencies = DEFAULT_REMOTE_SESSION_DEPENDENCIES,
-  launchControls: NewSessionLaunchControls = {},
-): number {
+export function newSession(args: string[]): number {
   const parsed = parseOpts(args);
   if (!parsed.ok) {
     console.error(`ccs new-session: ${parsed.error.message}`);
     return 2;
   }
   const opts = parsed.value;
+  if (!opts.printId && !opts.inline) {
+    console.error(
+      "ccs new-session: pass --print-id (reserve the id, then launch it yourself) or --inline (launch in this terminal)",
+    );
+    return 2;
+  }
   const config = loadConfig();
   if (!config.ok) {
     console.error(`ccs new-session: ${config.error.message}`);
     return 2;
-  }
-  if (opts.host !== undefined && !sameCanonicalHost(opts.host, config.value.host.label)) {
-    return launchRemoteNewSession(opts, config.value, remoteDependencies);
   }
   const location = applyLocationDefaults(opts, config.value);
   if (!location.ok) {
     console.error(`ccs new-session: ${location.error.message}`);
     return 2;
   }
-  let selectedHost = config.value.host.label;
   if ((opts.requiredCapabilities?.length ?? 0) > 0) {
     const hosts = loadHostRegistry(config.value.routing.hosts);
     if (!hosts.ok) {
@@ -885,7 +618,6 @@ export function newSession(
       console.error(`ccs new-session: ${capabilities.error.message}`);
       return 2;
     }
-    selectedHost = host.name;
   }
   const explicitRouteValidation = compileExactBirthRoute({
     model: opts.model,
@@ -899,14 +631,6 @@ export function newSession(
   const intentError = resolveLaunchIntent(opts);
   if (intentError) {
     console.error(`ccs new-session: ${intentError}`);
-    return 2;
-  }
-  if (opts.json && opts.printId) {
-    console.error("ccs new-session: --json cannot be combined with --print-id");
-    return 2;
-  }
-  if (opts.json && opts.inline) {
-    console.error("ccs new-session: --json is for detached local receipts; inline owns the terminal");
     return 2;
   }
   const creator = resolveNewSessionCreator(process.env, opts.parent);
@@ -1016,7 +740,7 @@ export function newSession(
   const cwd = opts.cwd ?? process.cwd();
 
   // Route precedence is explicit: role policy, explicit canonical model, caller launcher,
-  // then the location/registry exact default. The same resolver powers target-side remote preflight.
+  // then the location/registry exact default.
   const resolvedRoute = resolveBirthRoute({
     roleModel: roleDef?.model,
     model: opts.model,
@@ -1082,63 +806,29 @@ export function newSession(
     return 0;
   }
 
+  // --inline: interactive launch in THIS terminal.
   const argv = buildLaunchArgv(id, opts, launcher.binary);
-
-  // --inline: genuine interactive launch in THIS terminal. Binds to the caller's surface —
-  // correct only when that IS the intent. NOT the default (ADR-0042).
-  if (opts.inline) {
-    console.error(`ccs: launching INLINE ${argv.map(shellQuote).join(" ")}  (cwd: ${cwd})`);
-    try {
-      const result = Bun.spawnSync(argv, {
-        cwd,
-        env: { ...inlineLaunchEnvironment(opts, launcherEnv.value.assign, launcherEnv.value.unset) },
-        stdin: "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
-      });
-      const outcome = inlineLaunchOutcome(result.exitCode, result.signalCode);
-      if (outcome.startupFailed) {
-        console.error(`ccs: could not run ${launcher.binary} — is it on your PATH?`);
-        reportRecoverableExplicitBirth(id, opts.identity);
-      }
-      return outcome.exitCode;
-    } catch (e) {
-      console.error(`ccs: failed to launch claude: ${(e as Error).message}`);
+  console.error(`ccs: launching INLINE ${argv.map(shellQuote).join(" ")}  (cwd: ${cwd})`);
+  try {
+    const result = Bun.spawnSync(argv, {
+      cwd,
+      env: { ...inlineLaunchEnvironment(opts, launcherEnv.value.assign, launcherEnv.value.unset) },
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    const outcome = inlineLaunchOutcome(result.exitCode, result.signalCode);
+    if (outcome.startupFailed) {
+      console.error(`ccs: could not run ${launcher.binary} — is it on your PATH?`);
       reportRecoverableExplicitBirth(id, opts.identity);
-      return 127;
     }
+    return outcome.exitCode;
+  } catch (e) {
+    console.error(`ccs: failed to launch claude: ${(e as Error).message}`);
+    reportRecoverableExplicitBirth(id, opts.identity);
+    return 127;
   }
-
-  // DEFAULT: spawn DETACHED into a fresh cmux workspace. The new surface gets its OWN
-  // CMUX_SURFACE_ID, so the new session's SessionStart hook binds THAT surface — never
-  // rebinding the caller's (the hijack ADR-0042 documents). Deterministic: own surface or fail.
-  const title = opts.title || opts.role || id.slice(0, 8);
-  const detached = spawnDetached(
-    id,
-    argv,
-    cwd,
-    title,
-    opts.identity,
-    launchEnvironmentOverrides(opts, launcherEnv.value.assign),
-    launchControls.focus ?? false,
-    launcherEnv.value.unset,
-  );
-  const receipt = buildLocalLaunchReceipt({
-    id,
-    title,
-    host: selectedHost,
-    location: opts.locationKey ?? null,
-    cwd,
-    harness: opts.launchLauncher ?? launcher.name,
-    model: opts.launchCanonicalModel ?? null,
-    launchModel: opts.launchModel ?? null,
-    outcome: detached,
-  });
-  launchControls.onLocalLaunch?.(receipt);
-  if (opts.json) console.log(JSON.stringify(receipt, null, 2));
-  return detached.exitCode;
 }
-
 export function inlineLaunchOutcome(
   exitCode: number | null,
   signalCode: string | undefined,
@@ -1227,76 +917,4 @@ function probeWorktree(cwd: string): WorktreeState {
     // caller only invoking this when cwd+PR are set (a real worker context has git).
     return { isGitWorktree: false, branch: null };
   }
-}
-
-export interface LocalLaunchReceipt {
-  readonly status: "launched" | "workspace_failed";
-  readonly session_id: string;
-  readonly title: string;
-  readonly host: string;
-  readonly location: string | null;
-  readonly cwd: string;
-  readonly harness: string;
-  readonly model: BirthModelId | null;
-  readonly launch_model: string | null;
-  readonly workspace_ref: string | null;
-  readonly error: string | null;
-}
-
-interface DetachedLaunchOutcome {
-  readonly exitCode: number;
-  readonly workspaceRef: string | null;
-  readonly error: string | null;
-}
-
-export function buildLocalLaunchReceipt(input: {
-  readonly id: string;
-  readonly title: string;
-  readonly host: string;
-  readonly location: string | null;
-  readonly cwd: string;
-  readonly harness: string;
-  readonly model: BirthModelId | null;
-  readonly launchModel: string | null;
-  readonly outcome: DetachedLaunchOutcome;
-}): LocalLaunchReceipt {
-  return {
-    status: input.outcome.workspaceRef ? "launched" : "workspace_failed",
-    session_id: input.id,
-    title: input.title,
-    host: input.host,
-    location: input.location,
-    cwd: input.cwd,
-    harness: input.harness,
-    model: input.model,
-    launch_model: input.launchModel,
-    workspace_ref: input.outcome.workspaceRef,
-    error: input.outcome.error,
-  };
-}
-
-/**
- * Spawn a session into a NEW cmux workspace (its own surface) via the shared spawnCmux primitive —
- * the SAME detached-spawn + CMUX_SURFACE_ID env-scrub (ADR-0042) used by resume, so a born-fresh
- * and a resumed session launch identically.
- */
-function spawnDetached(
-  id: string,
-  argv: string[],
-  cwd: string,
-  name: string,
-  identity: string | undefined,
-  env: Readonly<Record<string, string>> = {},
-  focus = false,
-  unset: readonly string[] = [],
-): DetachedLaunchOutcome {
-  const ref = spawnCmux({ argv, cwd, name, env, unset, focus });
-  if (ref === null) {
-    const error = `failed to spawn cmux workspace for session ${id} (cwd ${cwd})`;
-    console.error(`ccs: ${error}`);
-    reportRecoverableExplicitBirth(id, identity);
-    return { exitCode: 1, workspaceRef: null, error };
-  }
-  console.error(`ccs: spawned ${name} → ${ref} (session ${id}, cwd ${cwd})`);
-  return { exitCode: 0, workspaceRef: ref, error: null };
 }

@@ -17,20 +17,6 @@ export function resolveNewSessionCreator(
   return provenanceFor(kind, environment, parentSessionId);
 }
 
-/** Resolve creator provenance for a delegated child. Delegation defaults to agent-created. */
-export function resolveDelegateCreator(
-  environment: Readonly<Record<string, string | undefined>>,
-  parentSessionId: string,
-): Result<CreatorProvenance> {
-  const declared = declaredCreatorKind(environment.CCS_CREATOR_KIND);
-  if (!declared.ok) return declared;
-  const kind = declared.value ?? "agent";
-  if (kind === "human") {
-    return err(new Error("ccs delegate does not accept CCS_CREATOR_KIND=human; omit it for agent delegation or use automation"));
-  }
-  return provenanceFor(kind, environment, parentSessionId);
-}
-
 function provenanceFor(
   kind: CreatorKind,
   environment: Readonly<Record<string, string | undefined>>,

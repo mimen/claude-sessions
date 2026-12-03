@@ -28,15 +28,8 @@ function config(store: string): Config {
   return {
     store: { path: store },
     host: { label: "test-host" },
-    resume: { target: "auto" },
     routing: { registry: "", hosts: "", launchers: "", models: "" },
     launcher: [],
-    inference: {
-      engine: "auto",
-      codex: { binary: "missing-codex", model: "", reasoningEffort: "low" },
-      claude: { binary: "missing-claude", model: "haiku" },
-    },
-    titler: { concurrency: 1, maxAttempts: 1 },
   };
 }
 
@@ -187,7 +180,7 @@ describe("CatalogueAuthority", () => {
       expect(stale.value.sourceStatus).toMatchObject({ generation: 1, freshness: "stale", phase: "refreshing" });
       expect(stale.value.sessions[0]?.latestActivityAt).toBe("2026-07-21T10:00:00.000Z");
 
-      const refreshed = await f.authority.controlRefresh({ force: false, titles: false });
+      const refreshed = await f.authority.controlRefresh({ force: false });
       expect(refreshed.ok).toBe(true);
       if (!refreshed.ok) return;
       expect(refreshed.value.sourceStatus.generation).toBe(2);
@@ -205,7 +198,7 @@ describe("CatalogueAuthority", () => {
       const cursor = first.value.nextCursor!;
 
       f.advance(2_000);
-      const unchanged = await f.authority.controlRefresh({ force: true, titles: false });
+      const unchanged = await f.authority.controlRefresh({ force: true });
       expect(unchanged.ok).toBe(true);
       if (!unchanged.ok) return;
       expect(unchanged.value.sourceStatus.generation).toBe(1);
@@ -217,7 +210,7 @@ describe("CatalogueAuthority", () => {
         transcript(UUID_A, f.cwdA, "A newer turn", "2026-07-22T13:00:00.000Z"),
       );
       f.advance(2_000);
-      const changed = await f.authority.controlRefresh({ force: true, titles: false });
+      const changed = await f.authority.controlRefresh({ force: true });
       expect(changed.ok).toBe(true);
       if (!changed.ok) return;
       expect(changed.value.sourceStatus.generation).toBe(2);
@@ -252,47 +245,10 @@ describe("CatalogueAuthority", () => {
         .run({ $id: UUID_A, $now: "2026-07-22T12:01:00.000Z" });
       catalogue.close();
 
-      const refreshed = await f.authority.controlRefresh({ force: false, titles: false });
+      const refreshed = await f.authority.controlRefresh({ force: false });
       expect(refreshed.ok).toBe(true);
       if (!refreshed.ok) return;
       expect(refreshed.value.sourceStatus).toMatchObject({ generation: 2, rowCount: 1 });
-    } finally {
-      await f.authority.close();
-    }
-  });
-
-  test("authority-owned title writes advance the query generation", async () => {
-    const f = fixture();
-    try {
-      const initial = await f.authority.query(query());
-      expect(initial.ok).toBe(true);
-      if (!initial.ok) return;
-      const saved = await f.authority.saveTitle(UUID_A, "Generated metadata title");
-      expect(saved.ok).toBe(true);
-      const updated = await f.authority.query(query({ query: "generated metadata" }));
-      expect(updated.ok).toBe(true);
-      if (!updated.ok) return;
-      expect(updated.value.sourceStatus.generation).toBe(initial.value.sourceStatus.generation + 1);
-      expect(updated.value.sessions[0]?.title).toBe("Generated metadata title");
-    } finally {
-      await f.authority.close();
-    }
-  });
-
-  test("does not drop a stronger title refresh behind an in-flight source refresh", async () => {
-    const f = fixture();
-    try {
-      const sourceRefresh = f.authority.refresh({ force: true, titles: false });
-      const titleRefresh = f.authority.controlRefresh({ force: true, titles: true });
-      const [sourceResult, titleResult] = await Promise.all([sourceRefresh, titleRefresh]);
-      expect(sourceResult.ok).toBe(true);
-      expect(titleResult.ok).toBe(true);
-      if (!titleResult.ok) return;
-      expect(titleResult.value.titles).toEqual({
-        generated: 0,
-        failed: 0,
-        skippedUnavailable: true,
-      });
     } finally {
       await f.authority.close();
     }

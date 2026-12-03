@@ -2,7 +2,6 @@ import { expect, test, describe } from "bun:test";
 import {
   EnrichmentPayloadSchema,
   validateEnrichment,
-  enrichmentJsonSchema,
   RECOMMENDATIONS,
   type EnrichmentPayload,
 } from "./enrichment-schema.ts";
@@ -68,22 +67,6 @@ describe("EnrichmentPayloadSchema", () => {
     expect(parsed.success).toBe(true);
   });
 
-  test("the caps sit well above the lengths the descriptions ask for", () => {
-    // The v39 regression this pins: caps set AT the requested length rejected two thirds of real
-    // sessions for writing three ordinary sentences. A backstop that trips on a normal answer is
-    // not a backstop.
-    const schema = enrichmentJsonSchema(true);
-    const properties = schema.properties as Record<string, { description?: string }>;
-    const asked = /about (\d+) characters/.exec(properties.state?.description ?? "");
-    expect(asked).not.toBeNull();
-    const askedFor = Number(asked![1]);
-    const atAskedLength = EnrichmentPayloadSchema.safeParse(payload({ state: "x".repeat(askedFor) }));
-    expect(atAskedLength.success).toBe(true);
-    // And comfortably past it, since "about 250" is not a limit the model can hit exactly.
-    expect(EnrichmentPayloadSchema.safeParse(
-      payload({ state: "x".repeat(Math.round(askedFor * 1.8)) }),
-    ).success).toBe(true);
-  });
 });
 
 describe("validateEnrichment · reason is conditional", () => {
@@ -217,57 +200,5 @@ describe("validateEnrichment · cwd is registry-gated", () => {
   test("with a registry, cwdCorrect is required", () => {
     const { cwdCorrect, ...rest } = payload();
     expect(validateEnrichment(rest as EnrichmentPayload, KNOWN)).toMatch(/cwdCorrect is required/);
-  });
-});
-
-describe("enrichmentJsonSchema", () => {
-  test("with a location registry, the wire contract includes every question actually asked", () => {
-    // Category is a second, independently gated question. Without fallback choices it must remain
-    // absent even though the parser can validate it when another call includes it.
-    const schema = enrichmentJsonSchema(true);
-    const wireFields = Object.keys(schema.properties as Record<string, unknown>).sort();
-    const parserFields = Object.keys(EnrichmentPayloadSchema.shape).filter((field) => field !== "categorySlug").sort();
-    expect(wireFields).toEqual(parserFields);
-    expect((schema.required as readonly string[]).slice().sort()).toEqual(parserFields);
-  });
-
-  test("category fallback is a required closed enum only when requested", () => {
-    const schema = enrichmentJsonSchema(false, ["ai-systems", "events"]);
-    const properties = schema.properties as Record<string, { enum?: readonly string[] }>;
-    expect(properties.categorySlug?.enum).toEqual(["ai-systems", "events"]);
-    expect(schema.required as readonly string[]).toContain("categorySlug");
-    expect(Object.keys(enrichmentJsonSchema(false).properties as Record<string, unknown>)).not.toContain("categorySlug");
-  });
-
-  test("without a registry, the cwd properties are absent, not merely optional", () => {
-    // The whole mechanism: a question the model is never asked is one it cannot invent an answer
-    // to. Leaving the properties in place and ignoring the answer would not have worked.
-    const schema = enrichmentJsonSchema(false);
-    const wireFields = Object.keys(schema.properties as Record<string, unknown>);
-    for (const field of ["cwdCorrect", "suggestedLocation", "suggestedCwd"]) {
-      expect(wireFields).not.toContain(field);
-      expect(schema.required as readonly string[]).not.toContain(field);
-    }
-    // Everything else still travels.
-    expect(wireFields.sort()).toEqual(
-      ["history", "junk", "next", "reason", "recommendation", "remaining", "state", "title"],
-    );
-  });
-
-  test("the wire enum matches the parser enum", () => {
-    const schema = enrichmentJsonSchema(true);
-    const properties = schema.properties as Record<string, { enum?: readonly string[] }>;
-    expect(properties.recommendation?.enum).toEqual([...RECOMMENDATIONS]);
-  });
-
-  test("the descriptions carry the rules the validator enforces", () => {
-    // A rule the model is never shown is a rule it cannot follow, and every one of these is
-    // enforced by validateEnrichment — so a mismatch means rejections the model cannot learn from.
-    const properties = enrichmentJsonSchema(true).properties as Record<string, { description?: string }>;
-    expect(properties.reason?.description).toMatch(/empty string for continue and complete/i);
-    expect(properties.junk?.description).toMatch(/recommendation must be archive/i);
-    expect(properties.state?.description).toMatch(/never write 'the user'/i);
-    expect(properties.next?.description).toMatch(/exactly one action/i);
-    expect(properties.recommendation?.description).toMatch(/<world>/);
   });
 });

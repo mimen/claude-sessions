@@ -140,16 +140,6 @@ export interface CatalogueRefreshResult {
   readonly totalCostUSD: number;
   readonly storePath: string;
   readonly host: string;
-  readonly titles: {
-    readonly generated: number;
-    readonly failed: number;
-    readonly skippedUnavailable: boolean;
-  } | null;
-}
-
-export interface CatalogueMutationResult {
-  readonly protocolVersion: typeof CATALOGUE_PROTOCOL_VERSION;
-  readonly saved: true;
 }
 
 export interface CatalogueShutdownResult {

@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { planSyncRoles, desiredStatusline, desiredHooks } from "./sync-roles.ts";
+import { planSyncRoles, desiredHooks } from "./sync-roles.ts";
 
 /** Author a role package under a temp $CCS_CONFIG_ROOT, then plan the reconcile into a temp
  * ~/.claude. Roles are files now (ADR-0050), so setup writes role.toml + skills/commands dirs. */
@@ -45,10 +45,6 @@ test("ADR-0074: user files in ~/.claude/skills are untouched (no collisions)", (
     expect(plan.collisions).toEqual([]); // ADR-0074: no desired links → nothing to collide
     expect(plan.create).toEqual([]);
   });
-});
-
-test("desiredStatusline: unconditional (ccs statusline self-filters, ADR-0048 model A)", () => {
-  expect(desiredStatusline().command).toBe("ccs statusline");
 });
 
 test("desiredHooks: the two GLOBAL hooks, wired unconditionally", () => {

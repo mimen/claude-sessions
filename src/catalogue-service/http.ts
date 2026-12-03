@@ -6,7 +6,6 @@ import {
   SourceLookupSchema,
   type CatalogueErrorCode,
   type CatalogueHealthResult,
-  type CatalogueMutationResult,
   type CatalogueProtocolError,
   type CatalogueShutdownResult,
   type SourceStatusResult,
@@ -15,16 +14,8 @@ import {
 const ControlRefreshSchema = z
   .object({
     force: z.boolean().default(false),
-    titles: z.boolean().default(false),
   })
   .strict();
-const ControlSaveTitleSchema = z
-  .object({ sessionId: z.string().min(1).max(256), title: z.string().min(1).max(500) })
-  .strict();
-const ControlTitleFailureSchema = z
-  .object({ sessionId: z.string().min(1).max(256) })
-  .strict();
-
 export interface CatalogueHttpOptions {
   readonly authority: CatalogueAuthority;
   readonly service: CatalogueHealthResult["service"];
@@ -153,50 +144,6 @@ export function createCatalogueHttpHandler(options: CatalogueHttpOptions): (requ
         }
         const result = await options.authority.controlRefresh(parsed.data);
         return result.ok ? json(result.value) : failure(result.error);
-      }
-
-      if (request.method === "POST" && url.pathname === "/_control/title") {
-        const text = await readBody(request);
-        if (text === null) return failure({ code: "bad_request", message: "Request body is too large." });
-        let parsedJson: object;
-        try {
-          parsedJson = text.trim() === "" ? {} : JSON.parse(text) as object;
-        } catch {
-          return failure({ code: "bad_request", message: "Request body must be valid JSON." });
-        }
-        const parsed = ControlSaveTitleSchema.safeParse(parsedJson);
-        if (!parsed.success) {
-          return failure({ code: "bad_request", message: z.prettifyError(parsed.error) });
-        }
-        const saved = await options.authority.saveTitle(parsed.data.sessionId, parsed.data.title);
-        if (!saved.ok) return failure(saved.error);
-        const body: CatalogueMutationResult = {
-          protocolVersion: CATALOGUE_PROTOCOL_VERSION,
-          saved: true,
-        };
-        return json(body);
-      }
-
-      if (request.method === "POST" && url.pathname === "/_control/title-failure") {
-        const text = await readBody(request);
-        if (text === null) return failure({ code: "bad_request", message: "Request body is too large." });
-        let parsedJson: object;
-        try {
-          parsedJson = text.trim() === "" ? {} : JSON.parse(text) as object;
-        } catch {
-          return failure({ code: "bad_request", message: "Request body must be valid JSON." });
-        }
-        const parsed = ControlTitleFailureSchema.safeParse(parsedJson);
-        if (!parsed.success) {
-          return failure({ code: "bad_request", message: z.prettifyError(parsed.error) });
-        }
-        const saved = await options.authority.recordTitleFailure(parsed.data.sessionId);
-        if (!saved.ok) return failure(saved.error);
-        const body: CatalogueMutationResult = {
-          protocolVersion: CATALOGUE_PROTOCOL_VERSION,
-          saved: true,
-        };
-        return json(body);
       }
 
       if (request.method === "POST" && url.pathname === "/_control/shutdown") {
