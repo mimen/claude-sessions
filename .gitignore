@@ -6,11 +6,5 @@ dist/
 # Local Claude Code worktree checkouts
 /.claude/worktrees/
 
-# Go TUI build output (built on demand by src/tui-go/launch.ts)
-tui-go/.bin/
-
-# Swift build products for the native sidebar.
+# Swift build products for the usage menu-bar app.
 macos/**/.build/
-
-# Local checkout of cmux's extension SDK, symlinked per machine.
-macos/CmuxExtensionKit

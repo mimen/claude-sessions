@@ -118,8 +118,7 @@ and `internal_error`.
 
 ## Private controls
 
-`POST /_control/refresh`, `POST /_control/title`, `POST /_control/title-failure`, and
-`POST /_control/shutdown` are CCS controls on the same user-private socket. They are not part of the
-product read protocol. Refresh accepts `{ force: boolean, titles: boolean }`; `ccs reindex` uses it
-for source discovery, while the TUI delegates generated-title persistence to the title controls.
+`POST /_control/refresh` and `POST /_control/shutdown` are CCS controls on the same user-private
+socket. They are not part of the product read protocol. Refresh accepts `{ force: boolean }`;
+`ccs reindex` uses it for source discovery.
 This keeps every `sessions`/FTS/status-table mutation behind the daemon's serialized writer lane.

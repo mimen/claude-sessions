@@ -31,7 +31,6 @@ roles/<role>/
   .ccs-hooks/             ← hook-type names present here (file-presence)
     claude-md.md
     start.json
-    cmux-paint.json
     ...
   docs/                   ← optional; role-specific docs
 ```
@@ -48,7 +47,7 @@ roles/<role>/
 - **kind** — `"loop"` (re-arms on resume) or `"session"` (bare). Currently required.
 - **resume_command** — the command a loop re-fires on resume (e.g. `"/loop 15m /pr-watch-control"`). Present iff `kind = "loop"`.
 - **model** — optional exact launch policy: `claude-opus-5`, `gpt-5.6-terra`, or `gpt-5.6-sol`. The role never names a provider or launcher; ccs compiles native Claude to `claude --model …` and GPT models to `claude-gpt --model …[1m]`. A model-policy role rejects `ccs new-session --via …` and `--model …`; malformed or alias values fail the new-session preflight.
-- **permission_mode** — optional operating posture (`acceptEdits`, `auto`, `bypassPermissions`, `default`, `manual`, `dontAsk`, `plan`), re-asserted as `--permission-mode` on every birth AND resume (ADR-0094). Overrides the same key in `cluster.toml`; an explicit `ccs new-session --permission-mode` still wins over both. Unlike `model`, this is NOT birth-only — Claude Code never restores `bypassPermissions` on resume, so argv is the only enforcement point.
+- **permission_mode** — optional operating posture (`acceptEdits`, `auto`, `bypassPermissions`, `default`, `manual`, `dontAsk`, `plan`), re-asserted as `--permission-mode` on every birth (ADR-0094). Overrides the same key in `cluster.toml`; an explicit `ccs new-session --permission-mode` still wins over both. Unlike `model`, this is NOT birth-only — Claude Code never restores `bypassPermissions` on resume, so argv is the only enforcement point.
 - **Future properties (per ADR-0062/0069, as they land):**
   - `topology` or `work_unit` — declares core vs fleet (e.g. `work_unit = "none"` for core, `work_unit = "pr"` for fleet).
   - Other role-specific properties as the platform evolves.
@@ -153,29 +152,12 @@ cat > .ccs-hooks/claude-md.md <<'EOF'
 
 You are the metrics dashboard role. Poll cluster state and report health.
 EOF
-
-# cmux tab appearance override
-cat > .ccs-hooks/cmux-paint.json <<'EOF'
-{
-  "title_template": "Metrics · {work_ref_humanized}",
-  "color": "#00ff00"
-}
-EOF
 ```
-
-`cmux-paint.json` can set a static `title`, or a `title_template` containing
-`{work_ref_humanized}`. The placeholder reads the work reference from a structured
-`<cluster>:<role>:<work_ref>` identity key and humanizes hyphen/underscore-delimited words.
-A static `title` wins when both are present; an unknown placeholder or missing work reference
-keeps the normal computed title. Role `color` from `role.toml` remains the default unless this
-paint file overrides it.
 
 Common hook types:
 - **claude-md** (`.md`) — injected into the session's CLAUDE.md context at SessionStart (merge strategy: `sections`)
 - **start** (`.json`) — actions to run at SessionStart (merge strategy: `ordered-actions`)
 - **stop** (`.json`) — actions to run at Stop (merge strategy: `ordered-actions`)
-- **cmux-paint** (`.json`) — tab appearance override (merge strategy: `most-specific`)
-- **statusline** (`.json`) — statusline override (merge strategy: `most-specific`)
 - **meta-update** (`.json`) — which CatalogueRow fields to refresh at Stop (merge strategy: `set-union`)
 - **spawn-location** (`.json`) — where to spawn this role (merge strategy: `most-specific`)
 - **guard** (`.json`) — permission guards (merge strategy: `union-deny-wins`)
@@ -238,38 +220,28 @@ This reads the role.toml + derived structure and shows the resolved RoleDef.
 For a **core** role (singleton, no work-unit):
 
 ```bash
-ccs new-session --top-level --role <new-role> --cluster <cluster>
+ccs new-session --top-level --role <new-role> --cluster <cluster> --inline
 ```
 
 Example:
 
 ```bash
-ccs new-session --top-level --role metrics --cluster pr-watch
+ccs new-session --top-level --role metrics --cluster pr-watch --inline
 ```
 
 For a **fleet** role (tied to a work-unit, e.g. a PR):
 
 ```bash
-ccs new-session --top-level --role <new-role> --cluster <cluster> --pr <owner/repo#number>
+ccs new-session --top-level --role <new-role> --cluster <cluster> --pr <owner/repo#number> --inline
 ```
 
 Example (assuming a `pr-reviewer` fleet role):
 
 ```bash
-ccs new-session --top-level --role pr-reviewer --cluster pr-watch --pr myorg/myrepo#456
+ccs new-session --top-level --role pr-reviewer --cluster pr-watch --pr myorg/myrepo#456 --inline
 ```
 
-The session spawns into a fresh cmux workspace. If it's a loop role, it comes back running (the resume_command fires at SessionStart via the **arm** action).
-
-### 10. Resume the role (if it's a singleton)
-
-For core roles, you typically want to resume the existing session rather than spawn a new one:
-
-```bash
-ccs resume <new-role>
-```
-
-If the role is already embodied (live), this is a no-op (idempotent). If closed, it resumes.
+`--inline` launches the session in the current terminal; use `--print-id` instead to reserve the id and launch it yourself with `claude --session-id <id>`. If it's a loop role, it comes back running (the resume_command fires at SessionStart via the **arm** action).
 
 ---
 
@@ -331,7 +303,6 @@ roles/control/
   .ccs-hooks/
     claude-md.md          ← context injection
     start.json            ← arm + drain-inbox
-    cmux-paint.json       ← tab appearance (Purple, control icon)
 ```
 
 `role.toml`:
@@ -355,7 +326,6 @@ roles/pr-agent/
   .ccs-hooks/
     claude-md.md          ← worker-specific context
     start.json            ← drain-inbox
-    cmux-paint.json       ← tab appearance (varies by stage)
 ```
 
 `role.toml`:
@@ -375,9 +345,7 @@ This role is a fleet worker. Each instance owns one PR (work-unit). It's spawned
 
 3. **Spawning a fleet role without a work-unit.** Fleet roles need a `--pr` or `--gus` anchor. Without it, the spawn contract computes the work-unit as null and (currently) passes it through without dedup — the one-embodiment guarantee is lost.
 
-4. **Expecting `kind` to control tab color.** The old platform behavior (loop = Purple tab) is gone (ADR-0062). Tab appearance is now cluster-controlled via **cmux-paint** hooks and render rules.
-
-5. **Caching resume_command per session.** The per-session `resume_command` cache is gone (ADR-0062). A session always re-arms from its role's `role.toml`. If you change the resume_command in role.toml, the next resume picks it up.
+4. **Caching resume_command per session.** The per-session `resume_command` cache is gone (ADR-0062). A session always re-arms from its role's `role.toml`. If you change the resume_command in role.toml, the next resume picks it up.
 
 ---
 
@@ -395,6 +363,6 @@ This role is a fleet worker. Each instance owns one PR (work-unit). It's spawned
 ## Next steps
 
 - **To stand up a new cluster** (not just a new role): see [adding-a-cluster.md](adding-a-cluster.md).
-- **To operate the platform** (resume, liveness, cmux coupling): see [runbook.md](runbook.md).
+- **To operate the platform:** see [runbook.md](runbook.md).
 - **To understand the platform concepts:** see [CONTEXT.md](CONTEXT.md) and [GLOSSARY.md](GLOSSARY.md).
 - **For the pr-watch cluster specifically:** see `~/.ccs-config/clusters/pr-watch/docs/runbook.md`.

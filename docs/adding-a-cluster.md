@@ -288,12 +288,6 @@ EOF
 cat > docs/runbook.md <<'EOF'
 # event-watch runbook
 
-## Resuming the cluster
-
-```bash
-ccs resume-cluster event-watch
-```
-
 ## Sensing manually
 
 ```bash
@@ -360,20 +354,14 @@ Your cluster's roles should appear.
 Spawn the control role:
 
 ```bash
-ccs new-session --top-level --role control --cluster event-watch
+ccs new-session --top-level --role control --cluster event-watch --inline
 ```
 
-The session spawns into a fresh cmux workspace. If it's a loop role (like control), it comes back running (the resume_command fires at SessionStart).
+`--inline` launches the session in the current terminal; use `--print-id` instead to reserve the id and launch it yourself with `claude --session-id <id>`. If it's a loop role (like control), it comes back running (the resume_command fires at SessionStart).
 
-### 11. Add more roles and resume the cluster
+### 11. Add more roles
 
-Add more roles (concierge, workers, etc.) per [adding-a-role.md](adding-a-role.md). When ready, resume the whole cluster:
-
-```bash
-ccs resume-cluster event-watch
-```
-
-This resumes every not-open session filed under `event-watch`, with **supersede-dedup** (one embodiment per work-unit).
+Add more roles (concierge, workers, etc.) per [adding-a-role.md](adding-a-role.md).
 
 ---
 
@@ -383,15 +371,14 @@ A session is filed under a cluster via the `cluster` column in the catalogue (AD
 
 **At spawn:**
 ```bash
-ccs new-session --top-level --role <role> --cluster <cluster>
+ccs new-session --top-level --role <role> --cluster <cluster> --inline
 ```
 
 The `--cluster` flag writes the cluster to the CatalogueRow. The session is now part of that cluster's fleet.
 
 **At query:**
 ```bash
-ccs ls --cluster <cluster>
-ccs resume-cluster <cluster>
+ccs cluster <cluster>
 ```
 
 These resolve to all sessions where `CatalogueRow.cluster = <cluster>`.
@@ -430,7 +417,6 @@ The pr-watch cluster is the reference implementation. Its layout:
         pr-watch-control/
       .ccs-hooks/
         claude-md.md        ← context injection
-        cmux-paint.json     ← tab appearance
     concierge/
       ...
     pr-agent/
@@ -490,7 +476,7 @@ Every cluster has:
   - `event-agent` (event-watch) — owns one event.
   - `incident-agent` (incident-watch) — owns one incident.
 
-The platform enforces **one-embodiment** for fleet roles (spawn contract + supersede-dedup). Core roles bypass the check.
+The spawn contract checks that a fleet worker carrying PR facts is born in the PR's feature-branch worktree. Core roles bypass the check.
 
 ---
 
@@ -505,7 +491,7 @@ Most clusters follow the control loop pattern:
 
 The control role is a **loop** (`kind = "loop"`, `resume_command = "/loop 15m /pr-watch-control"`). It re-arms every 15 minutes, senses, and drives the fleet. It never talks to Milad; that's concierge's job.
 
-**The control loop never runs `ccs resume`.** Resuming the cluster is Milad's explicit action or a scheduler (cron / launchd). The control tick must never spawn/resume sessions itself — it routes work to existing workers, but doesn't create them. This is a constitutional rule to prevent duplicate-fleet runaway.
+**The control loop never spawns sessions.** It routes work to existing workers but does not create them. This is a constitutional rule to prevent duplicate-fleet runaway.
 
 ---
 
@@ -515,20 +501,14 @@ The control role is a **loop** (`kind = "loop"`, `resume_command = "/loop 15m /p
 2. **Run `ccs sync-roles`** to materialize the roles.
 3. **Spawn the core roles** (control, concierge, etc.):
    ```bash
-   ccs new-session --top-level --role control --cluster <name>
-   ccs new-session --top-level --role concierge --cluster <name>
+   ccs new-session --top-level --role control --cluster <name> --inline
+   ccs new-session --top-level --role concierge --cluster <name> --inline
    ```
-4. **Resume the cluster** to bring up any closed sessions:
+4. **Verify the roster**:
    ```bash
-   ccs resume-cluster <name>
+   ccs cluster <name>
    ```
-5. **Verify liveness**:
-   ```bash
-   ccs ls --cluster <name>
-   ```
-   All core roles should show as open.
-
-6. **(Optional) Set up a cron / launchd job** to resume the cluster on boot / wake. pr-watch has a launchd plist (`engine/deploy/com.mimen.pr-watch-control.plist`) that resumes the cluster on system wake. Do NOT cron `ccs resume` inside the control loop itself — it's Milad's action or the scheduler's, never the control tick's.
+   All core roles should be listed.
 
 ---
 
@@ -536,7 +516,7 @@ The control role is a **loop** (`kind = "loop"`, `resume_command = "/loop 15m /p
 
 1. **Forgetting to run `ccs sync-roles` after creating the cluster.** The roles are readable (ccs sees them), but skills/commands won't wire up into `~/.claude/` until you materialize them.
 
-2. **Running `ccs resume` inside the control loop.** This causes duplicate-fleet runaway (the 12120/12121 bug). Control routes work; it doesn't spawn workers. Resuming is Milad's action or a scheduler's.
+2. **Spawning sessions inside the control loop.** This causes duplicate-fleet runaway (the 12120/12121 bug). Control routes work; it doesn't spawn workers.
 
 3. **Storing cluster state under `~/.ccs-config`.** Cluster state is RUNTIME (`~/.ccs/clusters/<name>/cluster/`), never definitions (`~/.ccs-config`). The three-homes contract (ADR-0041/0049): definitions git-tracked in config, state never git.
 
@@ -561,6 +541,6 @@ The control role is a **loop** (`kind = "loop"`, `resume_command = "/loop 15m /p
 ## Next steps
 
 - **To add a role to this cluster:** see [adding-a-role.md](adding-a-role.md).
-- **To operate the cluster** (resume, liveness, cmux coupling): see [runbook.md](runbook.md).
+- **To operate the cluster:** see [runbook.md](runbook.md).
 - **To understand the platform concepts:** see [CONTEXT.md](CONTEXT.md) and [GLOSSARY.md](GLOSSARY.md).
 - **For pr-watch specifically:** see `~/.ccs-config/clusters/pr-watch/docs/runbook.md`.

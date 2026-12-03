@@ -30,10 +30,7 @@ const config = result.value;
 ```
 
 **Boundary functions using Result** (as of ADR-0071):
-- `locate.ts`: `locateLaunchDir`, `decodeStorageFolder` — distinguish I/O errors from legitimate absence
-- `inference.ts`: `runStructured` — LLM call failures vs. valid (empty) responses
 - `resolve-config.ts`: configuration resolution that can degrade or fail
-- `cmux/live.ts`: `liveBridge` — unreadable liveness must fail closed (already has `readable` flag; Result formalizes it)
 
 **Do NOT use Result for**:
 - Pure functions with no failure mode
@@ -80,11 +77,11 @@ function encode(value: string | number): string {
 ```typescript
 import { tryOrLog } from "./logger.ts";
 
-// Best-effort tab paint: failure doesn't block the session, but should log
-const painted = tryOrLog(
-  () => paintTab(sessionId),
+// Best-effort board recompose: failure doesn't block the write, but should log
+const recomposed = tryOrLog(
+  () => recomposeBoard(identityKey),
   false,
-  { message: "Failed to paint cmux tab", context: { sessionId } }
+  { message: "Failed to recompose board", context: { identityKey } }
 );
 ```
 

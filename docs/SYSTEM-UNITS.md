@@ -15,15 +15,6 @@ Ground truth: extracted from `src/` on 2026-07-11. `⚠` marks a known issue.
 
 ## TIER 0 — pure primitives (no dependencies beyond the glossary)
 
-### S1 · path-encoding & storage-folder  ·  [matrix: part of U7]
-- **Definition:** the pure mapping between a **session**'s cwd and its **storage folder** — encode a path
-  by replacing non-alphanumerics with `-` (mirroring Claude Code), and recover the **launch dir** by
-  finding the real directory whose encoded realpath matches a given storage folder.
-- **Inputs:** a cwd string (encode) / a transcript file path (locate).
-- **Outputs:** an encoded folder name / the resolved **launch dir** (or null if not found).
-- **Composes:** nothing (leaf).
-- **Code:** `resume/locate.ts` — `encodePath`, `storageFolderOf`, `decodeStorageFolder`, `locateLaunchDir`.
-
 ### S2 · work-unit key  ·  [U4, P0]
 - **Definition:** derive the **work-unit** string for a **session** — `pr:repo#number` (PR wins) else
   `gus:W-id` else `sid:sessionId`.
@@ -33,14 +24,6 @@ Ground truth: extracted from `src/` on 2026-07-11. `⚠` marks a known issue.
 - **Code:** `spawn-contract.ts:23` (`spawnWorkUnit`, `rowWorkUnit`).
 - **⚠ Status:** implemented **6×**, 2 copies drifted to a non-joining `repo-number` form
   (`resolve-levels.ts:48`, `start-actions.ts:36`). Consolidate to one canonical primitive here.
-
-### S3 · shell-quote & resume-command builder  ·  [part of U7]
-- **Definition:** pure construction of the exact `claude` invocation — POSIX-quote an argument, and build
-  `claude --resume <resumeId> [resume_command]` with its **launch dir**.
-- **Inputs:** a **SessionRow** + `{fork, cwd, resumeCommand}`.
-- **Outputs:** a `ResumeCommand {argv, cwd, shell}`.
-- **Composes:** S1 (to resolve the cwd/launch dir).
-- **Code:** `resume/command.ts` — `shellQuote`, `buildResumeCommand`, `resolveResumeCwd`.
 
 ### S4 · state doc + mergeFields  ·  [U15, P2]
 - **Definition:** the durable JSON store primitive — write a **state doc** atomically (temp+rename) inside a
@@ -105,47 +88,15 @@ Ground truth: extracted from `src/` on 2026-07-11. `⚠` marks a known issue.
 - **Code:** `index/index.ts`, `index/schema.ts`.
 
 ### S8 · lineage / predecessors  ·  [part of U3]
-- **Definition:** compute a **session**'s **lineage** — the other **embodiments** sharing its
+- **Definition:** compute a **session**'s **lineage** — the other **sessions** sharing its
   **identity-key**, oldest→newest — by joining **catalogue** rows (S6) with **index** transcript timestamps
   (S7).
 - **Inputs:** the catalogue rows map + the index paths map + a sessionId.
-- **Outputs:** an ordered `Embodiment[]`.
+- **Outputs:** an ordered list of predecessor sessions.
 - **Composes:** S2 (identity-key uses work-unit), S6, S7.
 - **Code:** `catalogue/lineage.ts`.
 - **⚠ Status:** the tie-break returns 0 when both timestamps are null → nondeterministic order (D2, P0,
   one-line fix).
-
----
-
-## TIER 2 — cmux embodiment (build on records)
-
-### S9 · cmux tree + hook-store readers  ·  [part of U5/U21]
-- **Definition:** the two side-effecting reads of **cmux** state — run `cmux tree` (the **tree**) and read
-  the **hook store** file — each returning its data plus an `ok` **readable** flag.
-- **Inputs:** none (shells out / reads a fixed path).
-- **Outputs:** `{tree, ok}` and `{store, ok}`.
-- **Composes:** nothing (leaf I/O).
-- **Code:** `cmux/live.ts` — `readTree`, `readHookStore`.
-- **⚠ Status:** no cmux **version** guard; **hook store** path hardcoded (U21, P0).
-
-### S10 · the bridge (liveness)  ·  [U5, P1]
-- **Definition:** build the **bridge** by parsing the **tree** into **surface** locations and intersecting
-  the **hook store** bindings with it, so only a **surfaceId** present in BOTH counts as live; expose
-  **liveness** queries (`isOpen`, `locateSession`, `primarySurface`) and the **readable** flag.
-- **Inputs:** a **tree** + a **hook store** (+ readable flag) — from S9, or injected for tests.
-- **Outputs:** a `Bridge` (surface list, session↔surface maps, `readable`).
-- **Composes:** S9.
-- **Code:** `cmux/bridge.ts` (`buildBridge`), `cmux/liveness.ts`, `cmux/live.ts` (`liveBridge`).
-- **Status:** the core is well-tested (fixtures); the live I/O wrapper (S9→S10) is not.
-
-### S11 · spawnCmux primitive  ·  [U6, P0]
-- **Definition:** **spawnCmux** — launch a `claude` argv into a fresh detached **workspace** as a plain
-  command (so cmux's shim registers it in the **hook store**), returning the new **workspace** ref.
-- **Inputs:** `{argv, cwd, name, focus?, cmuxBin?}`.
-- **Outputs:** the workspace ref string, or null on failure.
-- **Composes:** S3 (argv/quoting).
-- **Code:** `resume/spawn-cmux.ts`.
-- **⚠ Status:** zero tests; `Bun.spawnSync` has no timeout; ref parsed by bare regex (P0).
 
 ---
 
@@ -185,84 +136,25 @@ Ground truth: extracted from `src/` on 2026-07-11. `⚠` marks a known issue.
 
 ---
 
-## TIER 4 — rendering & the spawn/resume flows
-
-### S16 · tab & statusline rendering  ·  [U12/U13]
-- **Definition:** pure render of a **CatalogueRow** into a **tab** (`{title, description, color,
-  statusPill}`) and a **statusline** string — **statusLine (field)** wins the description slot; the **pill**
-  comes from **stage × activity** (or legacy **phase**); staleness-aware.
-- **Inputs:** a **CatalogueRow** (+ **kind**, + optional **grouping** display ctx).
-- **Outputs:** `TabRenderOps` / a statusline string.
-- **Composes:** S6 (the row).
-- **Code:** `catalogue/render-tab.ts`, `catalogue/render-statusline.ts`.
-
-### S17 · sync-tabs  ·  [U12, P1]
-- **Definition:** push rendered **tab** ops to **cmux** by **surfaceId** — locate the session's **surface**
-  via the **bridge**, apply the **cmux-paint** override, and rename/paint the **workspace**; never paint a
-  **retired** tab.
-- **Inputs:** a sessionId (or `--all`) + optional workspace-ref override.
-- **Outputs:** boolean pushed / exit code.
-- **Composes:** S10 (bridge), S15 (cmux-paint config), S16 (render ops).
-- **Code:** `catalogue/sync-tabs.ts`.
-
-### S17b · sidebar change monitor + snapshot transport
-- **Definition:** one resident observation lifecycle combines cmux invalidations with header-only catalogue/index
-  commit reconciliation into a monotonic sidebar revision. Every revision invalidates serialized query variants
-  before SSE announces it; snapshots carry the revision captured before their build.
-- **Inputs:** cmux event scopes, SQLite file identity + `PRAGMA data_version`, snapshot queries.
-- **Outputs:** source revisions, SSE frames, revision-stamped snapshot bytes.
-- **Composes:** S6 (catalogue), S7 (index), S10 (liveness bridge), S17 (the state the sidebar presents).
-- **Code:** `sidebar/change-monitor.ts`, `sidebar/read-cache.ts`, `sidebar/snapshot.ts`, `sidebar/server.ts`,
-  `macos/CcsSidebarApp/SampleSidebarExtension/Shared/SnapshotClient.swift`.
-
-### S18 · selector resolution  ·  [U17, P2]
-- **Definition:** resolve a **selector** token to **sessionId**s — infer its axis (id / `#pr` / `W-id` /
-  **grouping** / **role** / **cluster**) or take an explicit pin, deterministically ordered.
-- **Inputs:** catalogue + index handles, a token, `{pin?, cluster?}`.
-- **Outputs:** `SelectorResult {kind, label, sessionIds}` or null.
-- **Composes:** S6 (the `sessionsFor*` queries).
-- **Code:** `resume/selector.ts`.
+## TIER 4 — the spawn flow
 
 ### S19 · spawn contract  ·  [U9, P0]
-- **Definition:** the born-correct gate — refuse a worker **spawn** unless it passes the **one-embodiment
-  rule** (its **work-unit** has no live **embodiment**) and the **correct-worktree** check; **core** roles
-  pass through.
-- **Inputs:** spawn facts, the set of live **work-units**, the cwd's worktree state.
+- **Definition:** the born-correct gate (narrowed by ADR-0073): refuse a worker **spawn** carrying PR facts
+  when its cwd is not the PR's feature-branch worktree; **core** roles pass through.
+- **Inputs:** spawn facts and the cwd's worktree state.
 - **Outputs:** an error string, or null (OK to spawn).
-- **Composes:** S2 (work-unit), S10 (live work-units come from the bridge's open sessions).
+- **Composes:** S2 (work-unit).
 - **Code:** `catalogue/spawn-contract.ts`.
-- **⚠ Status:** TOCTOU — the live-work-units read and the actual spawn aren't atomic (D1, P0).
-
-### S20 · resume one session  ·  [U7, P1]
-- **Definition:** revive one closed **session** — check **liveness** via the **bridge** (skip if
-  **embodied**), **fail closed** if not **readable**, else build the **ResumeCommand** and **spawnCmux**,
-  then eager-paint the **tab**.
-- **Inputs:** index + catalogue handles, a sessionId, `{dryRun?, bridge?, focus?}`.
-- **Outputs:** `ResumeSessionResult` (`resumed` / `already-open` / `not-indexed` / `spawn-failed` /
-  `liveness-unreadable`).
-- **Composes:** S10 (bridge), S3 (command), S1 (launch dir), S11 (spawnCmux), S17 (eager paint).
-- **Code:** `resume/resume-session.ts`.
 
 ### S21 · spawn a new session  ·  [part of U9 + new-session]
 - **Definition:** mint a **sessionId**, resolve the **spawn-location** (**hook**), run the **spawn
-  contract**, write **catalogue** metadata (forward reference), then launch via **spawnCmux** (detached
-  default) — or inline / print-id.
+  contract**, and write **catalogue** metadata (forward reference). Then either print the id
+  (`--print-id`) or launch inline in the current terminal (`--inline`); one of the two is required.
 - **Inputs:** parsed `NewSessionOpts` (role, cluster, kind, work-unit facts, cwd, prompt, …).
-- **Outputs:** exit code; a live **session** bound to a **surface**.
-- **Composes:** S19 (contract), S15 (spawn-location config), S6 (write metadata), S11 (spawnCmux), S13
-  (role-def validation).
-- **Code:** `catalogue/new-session.ts`.
-
-### S22 · resume a cluster (supersede-dedup)  ·  [U8, P1]
-- **Definition:** resume every not-open **session** of a **cluster** — **fail closed** if **liveness** is
-  unreadable, classify each member (**retired** / **superseded** / resume-candidate) under the
-  **one-embodiment rule** via **supersede-dedup**, then delegate each survivor to S20.
-- **Inputs:** index + catalogue handles, a cluster (or a set of sessionIds), `{dryRun?, bridge?}`.
-- **Outputs:** `ClusterResumeSummary {resumed, alreadyOpen, retired, superseded, notIndexed, failed,
-  abortedUnreadable, perSession[]}`.
-- **Composes:** S10 (one shared bridge snapshot), S6 (`sessionsForSystem`), S20 (per-session), S18 (when
-  driven by a selector).
-- **Code:** `resume/resume-cluster.ts`.
+- **Outputs:** exit code; a reserved or launched **session**.
+- **Composes:** S19 (contract), S15 (spawn-location config), S6 (write metadata), S13 (role-def
+  validation).
+- **Code:** `resume/new-session.ts`.
 
 ---
 
@@ -271,10 +163,10 @@ Ground truth: extracted from `src/` on 2026-07-11. `⚠` marks a known issue.
 ### S23 · hook firing (SessionStart / Stop)  ·  [U11, P0]
 - **Definition:** at a Claude lifecycle moment, resolve the **effective hook config** (S15) and act:
   SessionStart injects **claude-md** context and runs **start actions** (**arm**, **drain-inbox**); Stop
-  runs **meta-update** refresh + the phase rubric and re-paints the **tab**.
+  runs **meta-update** refresh + the phase rubric.
 - **Inputs:** the firing session's row + source (`startup`/`resume`/…).
-- **Outputs:** additionalContext text; side effects (drained **inbox**, painted **tab**).
-- **Composes:** S15 (config), S12 (inbox drain), S16/S17 (paint), S6 (meta touch).
+- **Outputs:** additionalContext text; side effects (drained **inbox**).
+- **Composes:** S15 (config), S12 (inbox drain), S6 (meta touch).
 - **Code:** `hooks/register-command.ts`, `hooks/start-actions.ts`, `hooks/worker-stop-command.ts`.
 - **⚠ Status:** SessionStart & Stop are double-registered in `settings.json` → every hook fires 2× (P0).
 
@@ -287,7 +179,7 @@ Ground truth: extracted from `src/` on 2026-07-11. `⚠` marks a known issue.
   the sensor's turn-end event surfaces via `drain_events.py`.
 - **Inputs:** engine sensing (GitHub, CI, `meta.milad_review`), Milad (`/prwatch:approve`).
 - **Outputs:** **data.stage** on the composed row; **catalogue.stage** cached from it.
-- **Composes:** S6 (the column, now a cache), S16 (render).
+- **Composes:** S6 (the column, now a cache).
 - **Status:** built. Verified end-to-end 2026-07-14: 13 rows composed with a stage, 24
   catalogue rows populated by `catalogue_sync`.
 
@@ -298,7 +190,7 @@ Ground truth: extracted from `src/` on 2026-07-11. `⚠` marks a known issue.
   grades; **pr-agent** owns one **work-unit**; **designer** designs.
 - **Inputs:** each role's **role-def** (S13) + **identity** runtime (S12) + resolved **hooks** (S15).
 - **Outputs:** their actions (sensing, routing, PR work) + reports.
-- **Composes:** S12, S13, S15, S23; workers run through S19/S21; the loop through S22.
+- **Composes:** S12, S13, S15, S23; workers are born through S19/S21.
 - **⚠ Status:** all run daily but none verified end-to-end live this arc (P1).
 
 ### S26 · sense + board/gate/pending  ·  [U31/U32, P1/P2]
@@ -321,12 +213,9 @@ Ground truth: extracted from `src/` on 2026-07-11. `⚠` marks a known issue.
 ---
 
 ## The big flows, as compositions (reading key)
-- **`ccs new-session`** = S21 = S19(contract) + S13(role-def) + S15(spawn-location) + S6(write) + S11(spawn).
-- **`ccs resume-session`** = S20 = S10(liveness) + S3(command) + S1(launch dir) + S11(spawn) + S17(paint).
-- **`ccs resume-cluster`** = S22 = S10 + S6 + S20 (+ S18 if by selector).
-- **SessionStart** = S23 = S15 + S12(drain) + S16/S17(paint).
-- **the pr-watch loop** = S25 roles driving S26(sense) → S24(phase) → S27(gate/mark), workers born via S21,
-  revived via S22.
+- **`ccs session new`** = S21 = S19(contract) + S13(role-def) + S15(spawn-location) + S6(write).
+- **SessionStart** = S23 = S15 + S12(drain).
+- **the pr-watch loop** = S25 roles driving S26(sense) → S24(phase) → S27(gate/mark), workers born via S21.
 
 Naming-debt reconciliation (from the glossary) is cross-cutting and touches S6 (cluster/system, epic/
 grouping, key/event, role/skill, phase columns) + S2 (work-unit drift) — fixing it makes every unit above

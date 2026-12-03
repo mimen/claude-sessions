@@ -1,6 +1,6 @@
 # CCS managed session and subagent launches
 
-This is the operational contract for creating Claude Code work through CCS. It covers human launches, native subagents, delegated Claude/GPT children, durable workers, and automation.
+This is the operational contract for creating Claude Code work through CCS. It covers human launches, native subagents, auxiliary children, durable workers, and automation.
 
 Architecture and rollout record: [mandatory-session-admission.html](./mandatory-session-admission.html).
 
@@ -14,7 +14,7 @@ For probes and tests, use three lanes:
 
 - Disposable print-mode probes use `--no-session-persistence`; they create no Session.
 - Tests of persistence isolate both the Store and Catalogue with temporary `HOME`, `CLAUDE_CONFIG_DIR`, and `CCS_ROOT`, then exercise normal persistence semantics inside that temporary state.
-- Real delegated work uses auxiliary managed Sessions through the native `Agent` tool, `ccs delegate`, or `ccs session new --child-of` as appropriate.
+- Real delegated work uses the native `Agent` tool, or an auxiliary managed Session through `ccs session new --child-of`.
 
 CCS stores two independent facts:
 
@@ -30,65 +30,29 @@ Which path to take is decided in `ClaudeConfig/CLAUDE.md`; this table describes 
 | Path | Produces |
 |---|---|
 | Native `Agent` tool | A sidechain inside the calling session. CCS infers the transcript parent and hides it with auxiliary work. Runs on the caller's harness, so it reaches only the models that harness serves. Ends with the turn. |
-| `ccs delegate <seat>` | A persistent auxiliary child with exact creator, route, and causal parent. Spawns its own harness, so it reaches any model the seat names. Outlives the calling turn. |
-| `ccs session new --child-of .` | A persistent auxiliary child without a seat. Use after seat matching finds nothing, not as a shortcut past it. |
+| `ccs session new --child-of .` | A persistent auxiliary child with exact creator, route, and causal parent. Spawns its own harness, so it reaches any model its route names. Outlives the calling turn. |
 | `ccs session new --top-level` | A root `work_body`, visible by default and independently managed. Creator provenance still records the launching agent. |
-| `ccs start [--] [initial text...]` | One fresh managed top-level launcher; focuses its new cmux workspace, waits for Claude's empty composer, and pre-fills `/ccs:new ` plus argv text without submitting. `/ccs:new` remains the only router. |
-| `ccs resume <selector>` / `ccs resume-session <id>` | Re-embodies an existing session. Not a birth. |
 | Raw local gateway call | No Claude Code harness and no persistent session. For a classification or routing decision inside a script. |
 
 ## Canonical commands
 
-### Interactive `/ccs:new` launcher
+### Auxiliary child
+
+`ccs session new` requires a launch mode. `--print-id` reserves the id and prints it, and the caller
+launches it. `--inline` reserves the id and launches the session in the current terminal. Without
+either flag it exits 2 before minting an id.
 
 ```bash
-ccs start [--] [initial text...]
-```
-
-This command always creates a fresh top-level work body in the current directory through
-`ccs session new`; it never resumes or reuses an idle session. After the new Claude session is
-bound to its cmux surface and the empty composer is visible, CCS types exactly `/ccs:new ` plus
-the supplied argv text with one literal composer prefill. It does not send Enter. Routing begins
-only if the user reviews and submits the composer, at which point `/ccs:new` owns all inference,
-clarification, placement, and route selection.
-
-`ccs start --help` is side-effect free. The retired `--dry-run` and `--explain` inference flags
-fail before birth. Use `--` when those exact tokens are intended as initial text.
-
-### Delegated seat
-
-Use this for reviews, implementation helpers, copywriters, and other full-harness work assigned to a registered seat:
-
-```bash
-ccs delegate <seat> \
+ID="$(ccs session new \
   --child-of . \
   --cwd <absolute-target-directory> \
-  --prompt '<bounded task>'
+  --model <canonical-model-id> \
+  --print-id)"
+claude --session-id "$ID" -p '<bounded task>'
 ```
 
-Use a seat's declared backup only as an explicit new launch:
-
-```bash
-ccs delegate <seat> --fallback \
-  --child-of . \
-  --cwd <absolute-target-directory> \
-  --prompt '<bounded task>'
-```
-
-CCS never automatically retries a launched child. A retry or fallback is a separate auxiliary session because the first process may already have changed state.
-
-`<seat>` names a native agent definition at `~/.claude/agents/<seat>.md` — the same file the native Agent tool auto-discovers. Its frontmatter declares `name`, `description`, `tools`, `model`, `effort`, and optionally `fallback_model` + `fallback_effort` (both or neither), `skills`, and `permission_mode`; everything below the frontmatter is the role prompt. `--fallback` fails before reservation when the definition declares no backup. See ADR-0095.
-
-### Supporting child without a seat
-
-```bash
-ccs session new \
-  --child-of . \
-  --cwd <absolute-target-directory> \
-  --prompt '<task>'
-```
-
-Use this only when no canonical seat fits. Prefer `ccs delegate` when model, role, tools, or fallback behavior should be deterministic.
+CCS never automatically retries a launched child. A retry is a separate auxiliary session because
+the first process may already have changed state.
 
 ### Independently managed work body
 
@@ -96,6 +60,7 @@ Use this only when no canonical seat fits. Prefer `ccs delegate` when model, rol
 ccs session new \
   --top-level \
   --cwd <absolute-target-directory> \
+  --inline \
   --prompt '<task>'
 ```
 
@@ -117,20 +82,23 @@ ANCHOR_ID="$(
 )"
 ```
 
-Persist `ANCHOR_ID` in the daemon's own durable configuration. Each full-harness request is a synchronous delegated child:
+Persist `ANCHOR_ID` in the daemon's own durable configuration. Each full-harness request is a reserved child of the anchor:
 
 ```bash
-CCS_CREATOR_KIND=automation \
-CCS_CREATOR_REF='<same-stable-job-or-daemon-id>' \
-ccs delegate <seat> \
-  --child-of "$ANCHOR_ID" \
-  --cwd <absolute-target-directory> \
-  --prompt '<bounded request>'
+CHILD_ID="$(
+  CCS_CREATOR_KIND=automation \
+  CCS_CREATOR_REF='<same-stable-job-or-daemon-id>' \
+  ccs session new \
+    --child-of "$ANCHOR_ID" \
+    --cwd <absolute-target-directory> \
+    --print-id
+)"
+claude --session-id "$CHILD_ID" -p '<bounded request>'
 ```
 
 The child records `creator_kind=automation` and the stable daemon id while `parent_session_id` independently points at the anchor for causal cost rollup. Creator environment variables are consumed for that one birth and removed before the child harness starts, so descendants are not misattributed to the daemon.
 
-`CCS_CREATOR_KIND=automation` requires a non-empty `CCS_CREATOR_REF` and fails before reservation otherwise. Parentless hidden automation auxiliaries are not supported; use an anchor. An automation that genuinely needs a persistent root Claude process may omit `--print-id` and provide `--prompt` instead.
+`CCS_CREATOR_KIND=automation` requires a non-empty `CCS_CREATOR_REF` and fails before reservation otherwise. Parentless hidden automation auxiliaries are not supported; use an anchor.
 
 ### Non-persistent micro-decision
 
@@ -142,23 +110,22 @@ For an in-script classification or routing decision, use the raw local gateway s
 
 This has no Claude Code harness, transcript, or CCS session. Prefer it over spawning `claude -p` for one small decision.
 
-## Native Agent versus CCS delegate
+## Native Agent versus a managed child
 
 Use the native `Agent` tool when all of these are true:
 
 - same Claude backend is acceptable;
 - the work is subordinate to the current turn/session;
 - no independently resumable Claude Code process is needed;
-- no canonical cross-provider seat is required.
+- no cross-provider model is required.
 
-Use `ccs delegate` when any of these are true:
+Use `ccs session new --child-of .` when any of these are true:
 
-- the child must use a specific Claude or GPT seat;
+- the child must run on a specific Claude or GPT model;
 - the work should have its own persistent transcript and cost record;
-- the child may need a different model, effort, tools, or fallback route;
 - the task is long enough to deserve an independently inspectable execution.
 
-The native `Agent` tool is not a replacement for seats. `ccs delegate` is not a replacement for cheap in-process fan-out.
+A managed child is not a replacement for cheap in-process fan-out.
 
 ## Prohibited patterns
 
@@ -171,15 +138,14 @@ claude-native ...
 claude-gpt ...
 ```
 
-They must not shell-launch nested Claude/GPT harnesses to imitate `ccs delegate`, invent parent IDs, or assign `creator_kind` directly.
+They must not launch nested Claude/GPT harnesses without a reservation, invent parent IDs, or assign `creator_kind` directly.
 
 The installed shim blocks obvious unmanaged nested launches. Uncommon bypasses remain visible through the integrity doctor rather than being silently hidden or deleted.
 
 ## Visibility and lifecycle
 
 - `work_body`: visible in normal CCS views.
-- `auxiliary`: hidden by default; reveal with `u` in the TUI or `--auxiliary` in CLI views.
-- Native subagent runs remain separately toggleable with `a`.
+- `auxiliary`: hidden by default; reveal with `--auxiliary` in CLI views.
 - Failed reservations and launches are retained as evidence; CCS does not delete or automatically retry them.
 - Fork lineage uses `forked_from_session_id`, never `parent_session_id`.
 

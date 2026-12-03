@@ -11,10 +11,10 @@ describe("Saved lifecycle migration", () => {
   test("folds existing archived work into Done and starts Saved empty", () => {
     const directory = mkdtempSync(join(tmpdir(), "ccs-saved-lifecycle-"));
     const path = join(directory, "catalogue.db");
-    const identityKey = "sidebar:worker:legacy-archive";
+    const identityKey = "fleet:worker:legacy-archive";
     try {
       const setup = openCatalogue(path, { materialize: false });
-      mintIdentity(setup, identityKey, { cluster: "sidebar", role: "worker" }, "2026-08-11T00:00:00Z");
+      mintIdentity(setup, identityKey, { cluster: "fleet", role: "worker" }, "2026-08-11T00:00:00Z");
       setup.query(
         "INSERT INTO catalogue (session_id, identity_key, archived) VALUES ('legacy', $identityKey, 1)",
       ).run({ $identityKey: identityKey });
