@@ -2,27 +2,25 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installHubTokens, reportBuild } from "./hub-install.ts";
+import { installHubToken, reportBuild } from "./hub-install.ts";
 
 const SHA = "1fc4798aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-test("token files are written 0600 and a rerun leaves them unchanged", () => {
+test("the ingest token file is written 0600 from the Hub Ingest item and a rerun leaves it unchanged", () => {
   const home = mkdtempSync(join(tmpdir(), "ccs-home-"));
-  const read = (ref: string) => `${ref.includes("Ingest") ? "ingest" : "read"}-secret\n`;
-  installHubTokens(home, read);
-  installHubTokens(home, read);
-  for (const kind of ["read", "ingest"]) {
-    const path = join(home, ".config/ccs", `hub-${kind}-token`);
-    expect(readFileSync(path, "utf8")).toBe(`${kind}-secret\n`);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-  }
+  const read = (ref: string) => `${ref === "op://Sol/Hub Ingest/credential" ? "ingest" : "wrong"}-secret\n`;
+  installHubToken(home, read);
+  installHubToken(home, read);
+  const path = join(home, ".config/ccs/hub-ingest-token");
+  expect(readFileSync(path, "utf8")).toBe("ingest-secret\n");
+  expect(statSync(path).mode & 0o777).toBe(0o600);
 });
 
-test("a failed op read keeps the token files already there", () => {
+test("a failed op read keeps the token file already there", () => {
   const home = mkdtempSync(join(tmpdir(), "ccs-home-"));
-  installHubTokens(home, () => "old");
-  expect(() => installHubTokens(home, () => { throw new Error("op timed out"); })).toThrow("op timed out");
-  expect(readFileSync(join(home, ".config/ccs/hub-read-token"), "utf8")).toBe("old\n");
+  installHubToken(home, () => "old");
+  expect(() => installHubToken(home, () => { throw new Error("op timed out"); })).toThrow("op timed out");
+  expect(readFileSync(join(home, ".config/ccs/hub-ingest-token"), "utf8")).toBe("old\n");
 });
 
 test("the build report posts host, component, and sha with the ingest bearer", async () => {

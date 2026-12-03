@@ -12,7 +12,7 @@ new session.
   recursive cost (`ccs tree`).
 - **Register** each new Claude session at birth through the `~/.ccs/bin/claude` shim.
 - **Reserve** managed sessions with their identity, parent, and launch route (`ccs session new`).
-- **Report** provider usage (`ccs usage`) and configuration drift (`ccs doctor`).
+- **Report** configuration drift (`ccs doctor`). Provider usage lives in the hub repo's `bin/usage`.
 
 ## Install
 

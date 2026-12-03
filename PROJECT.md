@@ -15,12 +15,11 @@ sanctioned way agents reserve one.
 
 ## Components
 
-Three, in one repository. The `ccs` CLI is the hub; the others drive it.
+Two, in one repository. The `ccs` CLI is the hub; the others drive it.
 
 | Component | Path | What it is | Surfaces | Stack |
 |---|---|---|---|---|
-| `ccs` CLI and engine | `src/`, `bin/`, `packages/usage-view/`, `package.json` | TypeScript on Bun. Indexing, catalogue, cost, the launcher shim, usage reporting, cluster and role orchestration. Sole writer of the SQLite caches. | cli, backend-data | ts, shell, sqlite, bun |
-| Usage menu-bar app | `macos/CcsUsageMenuBar/` | Native SwiftUI `MenuBarExtra` showing live provider usage from `ccs usage --json`. Its own app, shells out to `ccs`. | desktop | swift, ts, swiftui, appkit |
+| `ccs` CLI and engine | `src/`, `bin/`, `package.json` | TypeScript on Bun. Indexing, catalogue, cost, the launcher shim, cluster and role orchestration. Sole writer of the SQLite caches. | cli, backend-data | ts, shell, sqlite, bun |
 | Catalogue-refresh LaunchAgent | `scripts/launchd/` | One macOS LaunchAgent that runs `ccs reindex` on an interval, plus its installer. The only unattended component. | resident, configuration | shell, bun, launchd |
 
 `docs/` is not a component. It holds 100 ADRs, `CONTEXT.md`, `docs/GLOSSARY.md`, and
@@ -31,7 +30,6 @@ Three, in one repository. The `ccs` CLI is the hub; the others drive it.
 ```mermaid
 flowchart LR
   LA["catalogue-refresh LaunchAgent<br/>scripts/launchd/"] -->|"ccs reindex"| CLI
-  UMB["usage menu bar<br/>macos/CcsUsageMenuBar/"] -->|"ccs usage --json"| CLI
   SHIM["claude shim<br/>bin/ccs-claude-shim"] -->|"ccs session shim-register"| CLI
   CLI["ccs CLI + engine<br/>src/, bin/"] -->|"writes"| DB[("~/.ccs/cache<br/>index.db, catalogue.db")]
   DB -->|"read-only"| EXT["external readers"]

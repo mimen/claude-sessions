@@ -39,7 +39,6 @@ import { SESSION_CLASS_ROLLOUT_AT } from "./session-class.ts";
 import { getAllCategoryAssignments, resolveEffectiveCategory } from "./categories/assignment.ts";
 import { categoryCommand } from "./categories/command.ts";
 import { categoryBySlug, loadCategoryRegistry } from "./categories/registry.ts";
-import { usageCommand } from "./usage/command.ts";
 
 const HELP = `ccs — catalogue and manage Claude Code sessions
 
@@ -57,9 +56,6 @@ Usage:
   ccs tree [--auxiliary]  Causal tree with recursive self/total cost
   ccs whoami          Print the current session id (CLAUDE_CODE_SESSION_ID)
   ccs launcher install  Install the CCS shim, named wrappers, and shell initialization
-  ccs usage [--provider <id>] [--json]     Point-in-time usage across Codex, Anthropic,
-                                           Grok (--json = snapshot contract)
-  ccs usage sources|doctor                 Adapter provenance, or adapter health only
   ccs doctor sessions [--json]  Report post-rollout unclassified or provenance-missing sessions
   ccs doctor launcher [--json]  Report deployed-vs-origin and installed-vs-config launcher drift
   ccs doctor categories [--json] [--deep]  Report life-domain category drift across every surface
@@ -192,8 +188,6 @@ export async function main(argv: string[]): Promise<number> {
       return tree({ all: args.includes("--all"), auxiliary: args.includes("--auxiliary") });
     case "location":
       return locationCommand(args.slice(1));
-    case "usage":
-      return usageCommand(args.slice(1));
     case "doctor":
       return doctorCommand(args.slice(1));
     case "launcher":

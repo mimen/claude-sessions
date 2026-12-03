@@ -9,7 +9,6 @@ import {
   familyOf,
   isMarkerLauncher,
   liveModel,
-  offUsageProviders,
   launcherNames,
   loadModelRegistry,
   pickerRows,
@@ -224,7 +223,6 @@ test("a switched-off subscription leaves every active surface but still prices i
   expect(slots(registry, "claudex")?.sonnet).toBe("grok-4.7(high)");
   expect(liveModel(registry, "gpt-5.6-sol(medium)")).toBe("grok-4.7(medium)");
   expect(priceFor(registry, "gpt-5.6-sol")).toEqual({ input: 5, output: 30 });
-  expect([...offUsageProviders(registry)]).toEqual(["codex"]);
 });
 
 test("switching the subscription back on restores it unchanged", () => {
@@ -232,7 +230,6 @@ test("switching the subscription back on restores it unchanged", () => {
   if (!loaded.ok) throw loaded.error;
   expect(allowlist(loaded.value, "claudex")).toEqual(["gpt-5.6-sol", "grok-4.7"]);
   expect(slots(loaded.value, "claudex")?.sonnet).toBe("gpt-5.6-sol(high)");
-  expect(offUsageProviders(loaded.value).size).toBe(0);
 });
 
 test("a slot on a switched-off model with no substitute refuses to load", () => {

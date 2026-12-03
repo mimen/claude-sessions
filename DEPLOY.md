@@ -7,9 +7,6 @@ deployment_targets:
   - component: ccs CLI and engine
     where: local-install
     detail: Bun-linked ccs and generated launcher files from the deployment checkout on M5, M3, and Mini
-  - component: Usage menu-bar app
-    where: local-install
-    detail: CcsUsage.app installed on M5, M3, and Mini; supervised by com.milad.ccs.usage-menubar
   - component: Catalogue-refresh LaunchAgent
     where: mac-mini
     detail: launchd com.milad.ccs.catalogue-refresh
@@ -52,15 +49,9 @@ cd /Users/mimen/Programming/Deployments/claude-sessions && bun run setup
 ccs launcher install
 ```
 
-`bun run setup` updates the Bun link for `ccs`, writes `~/.config/ccs/hub-read-token` and `~/.config/ccs/hub-ingest-token` (mode 0600) from `op://Sol/Hub Read/credential` and `op://Sol/Hub Ingest/credential`, and reports the checkout's commit to the hub with `POST /ingest/build`. Rerunning it rewrites nothing that already matches. A failed `op read` keeps existing token files. `ccs launcher install` writes the shim, named wrappers, launcher environments, per-launcher Claude Code settings, the opencode model map, and T3 Code's model list from the current shared configuration.
+`bun run setup` updates the Bun link for `ccs`, writes `~/.config/ccs/hub-ingest-token` (mode 0600) from `op://Sol/Hub Ingest/credential`, and reports the checkout's commit to the hub with `POST /ingest/build`. Rerunning it rewrites nothing that already matches. A failed `op read` keeps the existing token file. `ccs launcher install` writes the shim, named wrappers, launcher environments, per-launcher Claude Code settings, the opencode model map, and T3 Code's model list from the current shared configuration.
 
-After a change under `macos/CcsUsageMenuBar` or `packages/usage-view`, rebuild and restart the menu bar from the deployment checkout:
-
-```sh
-cd /Users/mimen/Programming/Deployments/claude-sessions/macos/CcsUsageMenuBar && ./make-app.sh --install
-```
-
-The app embeds the checkout's commit and reports it to the hub at launch.
+Provider usage and its menu bar moved to the hub repo (`bin/usage`, `usage/menubar/`) on 2026-12-03.
 
 ## Verify production
 

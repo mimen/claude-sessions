@@ -93,14 +93,13 @@ const DefaultsSchema = z.object({});
 /**
  * One paid plan. Off means every model whose id starts with one of `models` leaves every active
  * surface (pickers, allowlists, births, harness lists) while still pricing old transcripts, a slot
- * or default naming one runs on its `substitutes` entry instead, and `ccs usage` stops showing the
- * `usage` provider. `ClaudeConfig/bin/sub` flips `enabled`.
+ * or default naming one runs on its `substitutes` entry instead. `ClaudeConfig/bin/sub` flips
+ * `enabled`.
  */
 const SubscriptionSchema = z.object({
   label: z.string().min(1),
   enabled: z.boolean().default(true),
   models: z.array(z.string().min(1)).default([]),
-  usage: z.string().min(1).optional(),
   bucket: z.string().min(1).optional(),
   substitutes: z.record(z.string(), z.string().min(1)).default({}),
 });
@@ -275,11 +274,6 @@ export function liveModel(registry: ModelRegistry, model: string): string {
   if (!(registry.off ?? []).some((row) => row.id === base)) return model;
   const target = offSubscriptionOf(registry, base)?.substitutes[base];
   return target ? target + model.slice(base.length) : model;
-}
-
-/** Usage providers (`ccs usage` ids) whose subscription is switched off. */
-export function offUsageProviders(registry: ModelRegistry): ReadonlySet<string> {
-  return new Set(Object.values(registry.subscription).flatMap((s) => (!s.enabled && s.usage ? [s.usage] : [])));
 }
 
 /**
