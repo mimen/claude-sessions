@@ -467,9 +467,10 @@ export class CatalogueAuthority {
   }
 
   #bootstrapGeneration(): void {
-    const persisted = this.#readPersistedStatus();
-    const rowCount = countRootSessions(this.#db);
-    if (persisted.generation !== 0 || rowCount === 0) return;
+    // Check generation first: the count reads columns stored past each row's skeleton overflow,
+    // and on a cold page cache that scan held this write lock (on index.db and the attached
+    // catalogue.db) for ~50s, timing out every other ccs writer.
+    if (this.#readPersistedStatus().generation !== 0 || countRootSessions(this.#db) === 0) return;
     this.#db
       .query(
         `UPDATE catalogue_source_status
