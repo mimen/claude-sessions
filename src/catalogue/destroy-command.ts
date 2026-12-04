@@ -71,9 +71,19 @@ export async function destroyCommand(
   args: readonly string[],
   env: DestroyEnvironment = productionEnvironment(),
 ): Promise<number> {
-  const positional = args.filter((arg) => !arg.startsWith("--"));
-  const confirmIndex = args.indexOf("--confirm");
-  const confirmValue = confirmIndex === -1 ? null : args[confirmIndex + 1] ?? "";
+  // The token after --confirm is the retyped id, not a second way to name the target.
+  // Counting it as a positional let `destroy --confirm <id>` erase <id> with the id typed once,
+  // and `destroy --confirm <other> <id>` erase <other>.
+  const positional: string[] = [];
+  let confirmValue: string | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--confirm") {
+      confirmValue = args[++i] ?? "";
+      continue;
+    }
+    if (!arg.startsWith("--")) positional.push(arg);
+  }
 
   const sessionId = resolveSessionId(positional[0]);
   if (!sessionId) {
@@ -97,7 +107,7 @@ export async function destroyCommand(
       return 1;
     }
 
-    if (confirmIndex === -1) {
+    if (confirmValue === null) {
       printManifest(sessionId, manifest, env);
       return 0;
     }

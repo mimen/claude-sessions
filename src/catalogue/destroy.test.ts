@@ -7,6 +7,7 @@ import { getRow } from "./db-queries.ts";
 import { setParent, setSessionClass, setCustomTitle } from "./db-mutations.ts";
 import { openIndex } from "../index/schema.ts";
 import { CATALOGUE_PATH, DB_PATH } from "../paths.ts";
+import { destroyCommand } from "./destroy-command.ts";
 import {
   buildManifest,
   executeDestroy,
@@ -175,6 +176,19 @@ test("destroy refuses ids that are not a single path segment", () => {
     index.close();
     catalogue.close();
   }
+});
+
+// --confirm's value was also the first positional, so one copy of an id both named the
+// target and satisfied the gate. `destroy --confirm parent other` erased parent.
+test("destroy confirm requires the id twice and does not treat the confirm value as the target", async () => {
+  const fixture = seed();
+  expect(await destroyCommand(["--confirm", "parent", "other"], fixture.env)).toBe(2);
+  expect(await destroyCommand(["--confirm", "parent"], fixture.env)).toBe(2);
+  expect(existsSync(fixture.paths.parentTranscript!)).toBe(true);
+  expect(existsSync(fixture.paths.otherTranscript!)).toBe(true);
+  expect(await destroyCommand(["other", "--confirm", "other"], fixture.env)).toBe(0);
+  expect(existsSync(fixture.paths.otherTranscript!)).toBe(false);
+  expect(existsSync(fixture.paths.parentTranscript!)).toBe(true);
 });
 
 test("destroy does not remove identities or the surfaces it cannot safely rewrite", async () => {
