@@ -4,8 +4,8 @@ import { ok } from "../result.ts";
 import type { Launcher } from "./launchers.ts";
 
 const FLEET: readonly Launcher[] = [
-  { name: "claudex", binary: "claudex", serves: ["*"], env: {}, clears: [] },
-  { name: "claude-native", binary: "claude-native", serves: ["claude-*", "anthropic.*"], env: {}, clears: [] },
+  { name: "claudex", binary: "claude", env: {}, clears: [] },
+  { name: "claude-native", binary: "claude-native", env: {}, clears: [] },
 ];
 const registry = () => ok(FLEET);
 
@@ -53,9 +53,7 @@ test("a location-declared claudex default survives BOTH compile and resolve", ()
   const resolved = resolveBirthRoute(request, registry);
   expect(resolved.ok).toBe(true);
   if (!resolved.ok) return;
-  // Resolution preserves the registry-authored launcher instead of replacing it with another
-  // process envelope that happens to serve the same model.
-  expect(resolved.value.launcher).toMatchObject({ name: "claudex", binary: "claudex" });
+  expect(resolved.value.launcher).toMatchObject({ name: "claudex", binary: "claude" });
 });
 
 test("repointing the default back to claude-native is the same one-line edit", () => {
@@ -91,4 +89,13 @@ test("--via resolves against the machine's configured fleet, not the birth table
   const unknown = resolveBirthRoute({ locationKey: "home", via: "nope" }, registry);
   expect(unknown.ok).toBe(false);
   if (!unknown.ok) expect(unknown.error.message).toContain("claudex, claude-native");
+});
+
+test("a model birth whose launcher is missing from the fleet fails loud", () => {
+  const resolved = resolveBirthRoute(
+    { locationKey: "home", model: "claude-opus-5" },
+    () => ok([FLEET[1]!]),
+  );
+  expect(resolved.ok).toBe(false);
+  if (!resolved.ok) expect(resolved.error.message).toContain('unknown launcher "claudex"');
 });

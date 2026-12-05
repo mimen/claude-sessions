@@ -15,7 +15,6 @@ import { whoami, rename, mark, tag, key, parent, role, gusWork, sessionEpic, pro
 import { newSession } from "./resume/new-session.ts";
 import { locationCommand } from "./locations/command.ts";
 import { doctorCommand } from "./doctor/command.ts";
-import { launcherCommand } from "./launcher/command.ts";
 import { boardCommand } from "./catalogue/board-command.ts";
 import { catalogueServiceCommand } from "./catalogue-service/command.ts";
 import { refreshCatalogueAuthority } from "./catalogue-service/client.ts";
@@ -55,11 +54,8 @@ Usage:
   ccs category validate [--json]              Check workspace-root deployment and active location mappings
   ccs tree [--auxiliary]  Causal tree with recursive self/total cost
   ccs whoami          Print the current session id (CLAUDE_CODE_SESSION_ID)
-  ccs launcher install  Install the CCS shim, named wrappers, and shell initialization
   ccs doctor sessions [--json]  Report post-rollout unclassified or provenance-missing sessions
-  ccs doctor launcher [--json]  Report deployed-vs-origin and installed-vs-config launcher drift
   ccs doctor categories [--json] [--deep]  Report life-domain category drift across every surface
-  ccs doctor models [--json]  Report model declarations that use the wrong context window
 
 Identities (durable, per-work-unit — ADR-0089):
   ccs identity mint <key> --cluster=<c> --role=<r> [--grouping=<g>]
@@ -190,8 +186,6 @@ export async function main(argv: string[]): Promise<number> {
       return locationCommand(args.slice(1));
     case "doctor":
       return doctorCommand(args.slice(1));
-    case "launcher":
-      return launcherCommand(args.slice(1));
     case "whoami":
       return whoami();
     case "meta": {

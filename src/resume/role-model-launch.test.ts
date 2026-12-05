@@ -38,13 +38,13 @@ test("the authored role vocabulary is a subset of the registry's birth models", 
 
 test("compileRoleModelLaunch derives launchers and exact model spellings", () => {
   expect(compileRoleModelLaunch(role("claude-opus-5"))).toMatchObject({
-    launcher: { binary: "claudex" }, launchModel: "claude-opus-5[1m]",
+    launcher: "claudex", launchModel: "claude-opus-5[1m]",
   });
   expect(compileRoleModelLaunch(role("gpt-5.6-terra"))).toMatchObject({
-    launcher: { binary: "claudex" }, launchModel: "gpt-5.6-terra",
+    launcher: "claudex", launchModel: "gpt-5.6-terra",
   });
   expect(compileRoleModelLaunch(role("gpt-5.6-sol"))).toMatchObject({
-    launcher: { binary: "claudex" }, launchModel: "gpt-5.6-sol",
+    launcher: "claudex", launchModel: "gpt-5.6-sol",
   });
 });
 
@@ -71,22 +71,22 @@ test("fresh-birth compiler routes every registry model to the launcher its row n
   expect(parseRoleModel("claude-fable-5")).toBeNull();
   // A compatibility row declares no launchers of its own and borrows its replacement's.
   expect(compileModelLaunch(birth("claude-fable-5"))).toMatchObject({
-    launcher: { name: "claudex", binary: "claudex" }, launchModel: "claude-fable-5[1m]",
+    launcher: "claudex", launchModel: "claude-fable-5[1m]",
   });
   expect(compileModelLaunch(birth("claude-fable-5-1"))).toMatchObject({
     model: "claude-fable-5-1",
-    launcher: { name: "claudex", binary: "claudex" },
+    launcher: "claudex",
     launchModel: "claude-fable-5-1[1m]",
   });
   expect(compileModelLaunch(birth("gpt-5.6-sol"))).toMatchObject({
-    launcher: { name: "claudex", binary: "claudex" }, launchModel: "gpt-5.6-sol",
+    launcher: "claudex", launchModel: "gpt-5.6-sol",
   });
   // `launch_effort` on the glue lane, not a special case in this module.
   expect(compileModelLaunch(birth("gpt-5.6-luna"))).toMatchObject({
-    launcher: { name: "claudex", binary: "claudex" }, launchModel: "gpt-5.6-luna(low)",
+    launcher: "claudex", launchModel: "gpt-5.6-luna(low)",
   });
   expect(compileModelLaunch(birth("grok-4.6"))).toMatchObject({
-    launcher: { name: "claudex", binary: "claudex" }, launchModel: "grok-4.6",
+    launcher: "claudex", launchModel: "grok-4.6",
   });
   expect(parseBirthModel("claude-opus-5")).toBe(birth("claude-opus-5"));
   expect(parseBirthModel("claude-opus-4-8")).toBeNull();
@@ -139,7 +139,7 @@ test("claudex compiles Claude 1M and GPT-5.6 921K spellings independently", () =
   const claude = compileLocationModelLaunch("claudex", "claude-opus-5");
   expect(claude.ok).toBe(true);
   if (claude.ok) {
-    expect(claude.value.launcher).toMatchObject({ name: "claudex", binary: "claudex" });
+    expect(claude.value.launcher).toBe("claudex" as LauncherName);
     expect(claude.value.launchModel).toBe("claude-opus-5[1m]");
   }
 
@@ -152,7 +152,7 @@ test("claude-native takes the canonical Claude spelling verbatim", () => {
   const native = compileLocationModelLaunch("claude-native", "claude-sonnet-5");
   expect(native.ok).toBe(true);
   if (native.ok) {
-    expect(native.value.launcher).toMatchObject({ name: "claude-native", binary: "claude-native" });
+    expect(native.value.launcher).toBe("claude-native" as LauncherName);
     expect(native.value.launchModel).toBe("claude-sonnet-5");
   }
 });

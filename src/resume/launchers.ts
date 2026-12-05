@@ -1,149 +1,99 @@
 /**
- * Launchers + routes (cross-backend resume). A LAUNCHER is one Claude Code executable
- * (native `claude`, a gateway wrapper like `claudex`, …) declared in config.toml with the
- * model-id globs its backend can replay. A ROUTE is one launcher's eligibility verdict for a
- * given session's model history. Transcripts are stored in Anthropic format regardless of
- * backend, but only a backend that can replay EVERY model in the history may resume it —
- * e.g. Claude-native thinking signatures don't survive a GPT gateway.
+ * Launchers. A LAUNCHER is a named Claude Code executable plus the environment a birth installs
+ * for it. The fleet is the shared registry (`[routing].launchers`, normally `~/.ccs/launchers.toml`
+ * linked into the vault) folded with this machine's `[[launcher]]` entries in config.toml.
  */
+import { readFileSync } from "node:fs";
+import { parse as parseToml } from "smol-toml";
+import { z } from "zod";
 import { loadConfig, type Config } from "../config.ts";
-import {
-  resolveLauncherEnv,
-  type ResolvedLauncherEnv,
-} from "../launcher/environment.ts";
-import { loadLauncherRegistry, mergeLauncherFleet } from "../launcher/registry.ts";
-import { slotEnvironment } from "../launcher/model-surfaces.ts";
-import { displayModelRegistry } from "../models/registry.ts";
 import { type Result, ok, err } from "../result.ts";
 
 export interface Launcher {
   /** Config key for `--via` and display. */
   readonly name: string;
-  /** argv[0] — an executable name resolved on PATH, or an absolute path. */
+  /** argv[0]: an executable name resolved on PATH, or an absolute path. */
   readonly binary: string;
-  /** Model-id globs this backend can replay ("*" = anything). */
-  readonly serves: readonly string[];
-  /** Extra env for the spawned process (lets a launcher be `claude` + env vars). */
+  /** Extra env for the spawned process. */
   readonly env: Readonly<Record<string, string>>;
-  /** Inherited variables unset before `env` applies — the gateway escape hatch. */
+  /** Inherited variables unset before `env` applies. */
   readonly clears: readonly string[];
 }
 
-/** Behavior with no `[[launcher]]` config: exactly today's hardcoded `claude`. */
+/** Behavior with no configured fleet: plain `claude`. */
 export const DEFAULT_LAUNCHERS: readonly Launcher[] = [
-  { name: "claude", binary: "claude", serves: ["*"], env: {}, clears: [] },
+  { name: "claude", binary: "claude", env: {}, clears: [] },
 ];
 
-/** Shape of one `[[launcher]]` config entry (validated by the config schema). */
-export interface LauncherConfigEntry {
-  readonly name: string;
-  readonly binary: string;
-  readonly serves: readonly string[];
-  readonly env: Readonly<Record<string, string>>;
-  readonly clears: readonly string[];
-}
+const LauncherRegistrySchema = z.object({
+  version: z.literal(1),
+  launcher: z.array(z.object({
+    name: z.string().min(1),
+    binary: z.string().min(1),
+    env: z.record(z.string(), z.string()).default({}),
+    clears: z.array(z.string().min(1)).default([]),
+  })).default([]),
+});
 
 /**
- * Config entries → launchers. Empty list → DEFAULT_LAUNCHERS (feature invisible until
- * configured). Duplicate names are a config error — `--via` would be ambiguous.
+ * Config entries → launchers. Empty list → DEFAULT_LAUNCHERS. Duplicate names are a config error
+ * because `--via` would be ambiguous.
  */
-export function launchersFrom(entries: readonly LauncherConfigEntry[]): Launcher[] | { error: string } {
+export function launchersFrom(entries: readonly Launcher[]): Launcher[] | { error: string } {
   if (entries.length === 0) return [...DEFAULT_LAUNCHERS];
   const seen = new Set<string>();
   for (const e of entries) {
     if (seen.has(e.name)) return { error: `duplicate launcher name "${e.name}" in config` };
     seen.add(e.name);
   }
-  return entries.map((e) => ({
-    name: e.name,
-    binary: e.binary,
-    serves: e.serves,
-    env: e.env,
-    clears: e.clears,
-  }));
-}
-
-/**
- * Match a model id against a serves glob. Only `*` is special (any run of chars); everything
- * else is literal — deliberately NOT user-string→regex.
- */
-export function matchesModel(pattern: string, modelId: string): boolean {
-  const parts = pattern.split("*");
-  if (parts.length === 1) return pattern === modelId;
-  let pos = 0;
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!;
-    if (part === "") continue;
-    const at = modelId.indexOf(part, pos);
-    if (at === -1) return false;
-    // Anchor the first segment at the start and the last at the end.
-    if (i === 0 && at !== 0) return false;
-    pos = at + part.length;
-  }
-  const last = parts[parts.length - 1]!;
-  if (last !== "" && !modelId.endsWith(last)) return false;
-  return true;
+  return [...entries];
 }
 
 export function launcherByName(launchers: readonly Launcher[], name: string): Launcher | null {
   return launchers.find((l) => l.name === name) ?? null;
 }
 
-/**
- * The environment a SPAWN PATH must install for a launcher — assignments AND the inherited
- * variables it has to remove first.
- *
- * Every path that starts a process on an explicitly chosen launcher (resume `--via`, birth,
- * respawn/restart/swap-harness) goes through here, and it delegates to the same
- * `compileLauncherEnvDirectives` the `~/.ccs/bin/claude` shim's spec file is rendered from. That
- * shared derivation is the point: reading `launcher.env` directly is what made `--via
- * claude-native` inherit its parent's gateway variables while the shim correctly stripped them —
- * the escape hatch failing in exactly the situation it exists for.
- */
-export function launcherEnvironment(launcher: Launcher): Result<ResolvedLauncherEnv> {
-  return resolveLauncherEnv({
-    name: launcher.name,
-    env: launcher.env,
-    clears: launcher.clears,
-  });
+/** A missing shared registry is not an error: config.toml is then the whole fleet. */
+function loadSharedFleet(path: string): Result<Launcher[]> {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return ok([]);
+    return err(new Error(`failed to read launcher registry at ${path}: ${(cause as Error).message}`));
+  }
+  let raw: unknown;
+  try {
+    raw = parseToml(text);
+  } catch (cause) {
+    return err(new Error(`invalid TOML in launcher registry at ${path}: ${(cause as Error).message}`));
+  }
+  const parsed = LauncherRegistrySchema.safeParse(raw);
+  if (!parsed.success) {
+    return err(new Error(`invalid launcher registry at ${path}:\n${z.prettifyError(parsed.error)}`));
+  }
+  return ok(parsed.data.launcher);
 }
 
 /**
- * The effective fleet for a loaded config: the SHARED (versioned, vault-backed) registry folded
- * together with this machine's `[[launcher]]` entries, which override by name.
- *
- * Kept separate from `loadLaunchers` so `ccs doctor` can compute the same fleet from an
- * already-loaded config without re-reading it.
+ * The shared fleet with this machine's `[[launcher]]` entries folded in: a same-named machine
+ * entry replaces the shared one in place, a new name is appended.
  */
 export function effectiveLaunchers(config: Config): Result<Launcher[]> {
-  const shared = loadLauncherRegistry(config.routing.launchers);
+  const shared = loadSharedFleet(config.routing.launchers);
   if (!shared.ok) return shared;
-  const entries = shared.value
-    ? mergeLauncherFleet(shared.value.launcher, config.launcher)
-    : config.launcher;
-  const launchers = launchersFrom(entries);
+  const overrides = new Map(config.launcher.map((entry) => [entry.name, entry]));
+  const sharedNames = new Set(shared.value.map((entry) => entry.name));
+  const merged = [
+    ...shared.value.map((entry) => overrides.get(entry.name) ?? entry),
+    ...config.launcher.filter((entry) => !sharedNames.has(entry.name)),
+  ];
+  const launchers = launchersFrom(merged);
   if ("error" in launchers) return err(new Error(launchers.error));
-  return ok(launchers.map(withRegistrySlots));
+  return ok(launchers);
 }
 
-/**
- * Overlay the model registry's `[slots.<launcher>]` table onto a launcher's environment.
- *
- * The registry WINS over the same key in the launcher fleet, because a model spelling is registry
- * data and a fleet entry naming one is a second copy that can only drift. Applied here rather than
- * only in `ccs launcher install` so an explicit `--via` spawn and the interactive shim install the
- * identical environment; `ccs doctor models` reports a fleet entry still carrying a model key.
- */
-function withRegistrySlots(launcher: Launcher): Launcher {
-  const registry = displayModelRegistry();
-  if (!registry) return launcher;
-  const slots = slotEnvironment(registry, launcher.name);
-  if (Object.keys(slots).length === 0) return launcher;
-  return { ...launcher, env: { ...launcher.env, ...slots } };
-}
-
-/** Load the launcher fleet. Config errors stay LOUD (a silent fall-back to
- * plain `claude` would resume a gpt session on the wrong sub). */
+/** Config errors stay loud: a silent fall-back to plain `claude` would birth on the wrong backend. */
 export function loadLaunchers(): Result<Launcher[]> {
   const cfg = loadConfig();
   if (!cfg.ok) return cfg;

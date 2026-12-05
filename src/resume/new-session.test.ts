@@ -14,7 +14,6 @@ import {
   buildLaunchArgv,
   inlineLaunchEnvironment,
   inlineLaunchOutcome,
-  launchEnvironmentOverrides,
   newSession,
   parseOpts,
   resolveNewSessionPermissionMode,
@@ -30,8 +29,6 @@ afterEach(() => {
   for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
   delete process.env.CCS_CONFIG_ROOT; delete process.env.CCS_ROOT;
   delete process.env.CCS_CREATOR_KIND; delete process.env.CCS_CREATOR_REF;
-  delete process.env.CCS_LAUNCH_CREATOR_KIND; delete process.env.CCS_LAUNCH_CREATOR_REF;
-  delete process.env.CCS_LAUNCH_PARENT_SESSION_ID;
   delete process.env.CCS_CATEGORY_REGISTRY_PATH;
 });
 /** Temp config+runtime roots with a pr-anchored role, for the work-unit spawn path. */
@@ -46,6 +43,10 @@ function withPrRole(): void {
   _resetRoleResumeCache();
 }
 
+function writeFleet(runtimeRoot: string): void {
+  writeFileSync(join(runtimeRoot, "launchers.toml"), 'version = 1\n[[launcher]]\nname = "claudex"\nbinary = "claude"\n');
+}
+
 function withEventRole(): string {
   const cfg = mkdtempSync(join(tmpdir(), "ccs-ns-cfg-"));
   const rt = mkdtempSync(join(tmpdir(), "ccs-ns-rt-"));
@@ -54,6 +55,7 @@ function withEventRole(): string {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "role.toml"), 'kind = "session"\nwork_unit = "none"\n');
   mkdirSync(join(rt, "cache"), { recursive: true });
+  writeFleet(rt);
   process.env.CCS_CONFIG_ROOT = cfg; process.env.CCS_ROOT = rt;
   _resetRoleResumeCache();
   return rt;
@@ -70,6 +72,7 @@ function configureTestLocation(
   eligibleHost = "Milads-M3-2",
 ): void {
   initGitRepo(cwd);
+  writeFleet(runtimeRoot);
   const routeToml = route
     ? `default_harness = "${route.harness}"\ndefault_model = "${route.model}"\n`
     : "";
@@ -348,36 +351,25 @@ test("inline launch outcome distinguishes startup failures from launched failure
   expect(inlineLaunchOutcome(null, "SIGKILL")).toEqual({ exitCode: 137, startupFailed: false });
 });
 
-test("managed launch environments force the shim and consume one-birth creator declarations", () => {
+test("inline launch environment drops creator claims and cleared variables, then applies launcher env", () => {
   process.env.CCS_CREATOR_KIND = "automation";
   process.env.CCS_CREATOR_REF = "stale-daemon";
-  process.env.CCS_LAUNCH_CREATOR_KIND = "agent";
-  process.env.CCS_LAUNCH_CREATOR_REF = "stale-session";
-  process.env.CCS_LAUNCH_PARENT_SESSION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const opts = {
-    printId: false,
-    inline: true,
-    creatorKind: "automation" as const,
-    creatorRef: "imsg-server",
-    parent: "11111111-1111-4111-8111-111111111111",
-  };
-
-  const shimDirectory = join(process.env.HOME ?? "/tmp", ".ccs", "bin");
-  const overrides = launchEnvironmentOverrides(opts, { PATH: `/raw-claude:${shimDirectory}:/usr/bin` });
-  expect(overrides.PATH?.split(":")[0]).toBe(shimDirectory);
-  expect(overrides.CCS_CREATOR_KIND).toBe("");
-  expect(overrides.CCS_CREATOR_REF).toBe("");
-  expect(overrides.CCS_LAUNCH_CREATOR_KIND).toBe("automation");
-  expect(overrides.CCS_LAUNCH_CREATOR_REF).toBe("imsg-server");
-  expect(overrides.CCS_LAUNCH_PARENT_SESSION_ID).toBe(opts.parent);
-
-  const inline = inlineLaunchEnvironment(opts, { PATH: `/raw-claude:${shimDirectory}:/usr/bin` });
-  expect(inline.PATH?.split(":")[0]).toBe(shimDirectory);
-  expect(inline.CCS_CREATOR_KIND).toBeUndefined();
-  expect(inline.CCS_CREATOR_REF).toBeUndefined();
-  expect(inline.CCS_LAUNCH_CREATOR_KIND).toBe("automation");
-  expect(inline.CCS_LAUNCH_CREATOR_REF).toBe("imsg-server");
-  expect(inline.CCS_LAUNCH_PARENT_SESSION_ID).toBe(opts.parent);
+  process.env.CLAUDE_CODE_SUBAGENT_MODEL = "stale-model";
+  try {
+    const inline = inlineLaunchEnvironment({
+      name: "claudex",
+      binary: "claude",
+      env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" },
+      clears: ["CLAUDE_CODE_SUBAGENT_MODEL"],
+    });
+    expect(inline.CCS_CREATOR_KIND).toBeUndefined();
+    expect(inline.CCS_CREATOR_REF).toBeUndefined();
+    expect(inline.CLAUDE_CODE_SUBAGENT_MODEL).toBeUndefined();
+    expect(inline.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:8317");
+    expect(inline.PATH).toBe(process.env.PATH);
+  } finally {
+    delete process.env.CLAUDE_CODE_SUBAGENT_MODEL;
+  }
 });
 
 test("writeSessionMetadata: a managed root is categorized at birth when the optional registry is installed", () => {
@@ -659,6 +651,7 @@ test("newSession: registry-wide route default compiles when a location has no ov
   mkdirSync(cwd, { recursive: true });
   initGitRepo(cwd);
   mkdirSync(join(root, "cache"), { recursive: true });
+  writeFleet(root);
   const registry = join(root, "locations.toml");
   writeFileSync(registry, `version = 1\ndefault_host = "Milads-M3-2"\ndefault_harness = "claudex"\ndefault_model = "gpt-5.6-sol"\n\n[[location]]\nkey = "ccs"\nname = "CCS"\ncwd = "${cwd}"\nkind = "repo"\neligible_hosts = ["Milads-M3-2"]\npreferred_host = "Milads-M3-2"\nstatus = "active"\n`);
   writeFileSync(join(root, "config.toml"), `[host]\nlabel = "Milads-M3-2"\n[routing]\nregistry = "${registry}"\n`);
@@ -708,7 +701,7 @@ test("newSession: explicit --via outranks an invalid location default route", ()
   configureTestLocation(root, cwd, { harness: "claude", model: "gpt-5.6-sol" });
   process.env.CCS_ROOT = root;
 
-  expect(newSession(["--top-level", "--location=ccs", "--via=claude", "--print-id"])).toBe(0);
+  expect(newSession(["--top-level", "--location=ccs", "--via=claudex", "--print-id"])).toBe(0);
   const db = openCatalogue(join(root, "cache", "catalogue.db"));
   try {
     const row = db.query("SELECT session_id FROM catalogue").get() as { session_id: string };
@@ -764,6 +757,7 @@ test("newSession: required local host capabilities are checked before reservatio
   roots.push(root);
   mkdirSync(join(root, "cache"), { recursive: true });
   configureLocalTestHost(root);
+  writeFleet(root);
   writeFileSync(join(root, "config.toml"), `[host]\nlabel = "milads-m3-2"\n[routing]\nhosts = "${join(root, "hosts.toml")}"\n`);
   process.env.CCS_ROOT = root;
 
@@ -787,6 +781,7 @@ test("newSession: required local host capabilities match case-insensitively", ()
   roots.push(root);
   mkdirSync(join(root, "cache"), { recursive: true });
   configureLocalTestHost(root);
+  writeFleet(root);
   writeFileSync(join(root, "config.toml"), `[host]\nlabel = "milads-m3-2"\n[routing]\nhosts = "${join(root, "hosts.toml")}"\n`);
   process.env.CCS_ROOT = root;
 

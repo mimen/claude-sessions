@@ -10,7 +10,6 @@
  * Ids are BRANDED rather than literal unions because the vocabulary is now data: a value earns its
  * type by being parsed against the registry, so no build-time list can disagree with the file.
  */
-import { type Launcher, matchesModel } from "./launchers.ts";
 import { type Result, err, ok } from "../result.ts";
 import {
   activeDeclarationReplacements,
@@ -152,7 +151,7 @@ export function launchersServingFamily(
 
 export interface ModelLaunch {
   readonly model: BirthModelId;
-  readonly launcher: Launcher;
+  readonly launcher: LauncherName;
   /** The model spelling accepted by the selected launcher. */
   readonly launchModel: string;
 }
@@ -186,15 +185,6 @@ export function unregisteredRoleModelIds(
 ): readonly string[] {
   const off = new Set((registry.off ?? []).map((row) => row.id));
   return ROLE_MODEL_IDS.filter((model) => !off.has(model) && parseBirthModel(model, registry) === null);
-}
-
-/**
- * The executable descriptor for a launcher name. `serves` stays `["*"]` deliberately: this is an
- * EXECUTION descriptor (what to run), not a registry routing entry. Resume eligibility is decided by
- * the authored `[[launcher]]` fleet, never by a synthesized birth launcher.
- */
-export function birthLauncher(name: LauncherName): Launcher {
-  return { name, binary: name, serves: ["*"], env: {}, clears: [] };
 }
 
 /** The model spelling a given launcher accepts for a canonical birth-model ID. */
@@ -241,7 +231,7 @@ export function compileModelLaunchOn(
 ): ModelLaunch {
   return {
     model,
-    launcher: birthLauncher(launcher),
+    launcher,
     launchModel: launchModelFor(launcher, model, registry),
   };
 }
@@ -287,9 +277,4 @@ export function compileRoleModelValue(
 ): RoleModelLaunch | null {
   const model = parseRoleModel(value, registry);
   return model ? compileRoleModelLaunch(model, registry) : null;
-}
-
-/** Whether a launcher's `serves` globs cover a model id, for launcher-versus-registry drift. */
-export function servesMatchesModel(launcher: Launcher, model: string): boolean {
-  return launcher.serves.some((pattern) => matchesModel(pattern, model));
 }

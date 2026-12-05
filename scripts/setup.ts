@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import { $ } from "bun";
-import { installClaudeShim } from "../src/launcher/install.ts";
 import { hubInstall } from "./hub-install.ts";
 
 /** One-shot onboarding: link `ccs` onto PATH and report on optional dependencies. */
@@ -22,17 +21,9 @@ try {
   console.log("✗ `bun link` failed. Run it manually in this directory, or add bin/ccs to your PATH.");
 }
 
-const shim = installClaudeShim();
-if (shim.ok) {
-  console.log(`✓ installed managed Claude shim → ${shim.value.shimPath}`);
-  console.log(`✓ installed shell initialization → ${shim.value.shellInitPath}`);
-} else {
-  console.log(`✗ Claude shim install failed: ${shim.error.message}`);
-}
-
 if (!(await hubInstall())) process.exitCode = 1;
 
-console.log(`\nDependency check:\n  ${has("claude") ? "✓" : "✗"} claude  required — the shim launches \`claude\``);
+console.log(`\nDependency check:\n  ${has("claude") ? "✓" : "✗"} claude  required for \`ccs session new --inline\``);
 
 console.log("\nNext: run `ccs ls` to list your sessions.");
 console.log("Tip: `ccs reindex` (cron-friendly) refreshes the index.");

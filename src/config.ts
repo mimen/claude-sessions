@@ -76,9 +76,8 @@ const ConfigSchema = z.object({
       /** Shared canonical-host to SSH-alias registry; empty resolves to the CCS runtime default. */
       hosts: z.string().default(""),
       /**
-       * Shared, VERSIONED launcher fleet; empty resolves to the CCS runtime default
-       * (`~/.ccs/launchers.toml`, normally a link into the git-backed vault). Absent file → the
-       * `[[launcher]]` entries below are the whole fleet, exactly as before.
+       * Shared launcher fleet; empty resolves to the CCS runtime default (`~/.ccs/launchers.toml`,
+       * normally a link into the git-backed vault). Absent file → `[[launcher]]` below is the fleet.
        */
       launchers: z.string().default(""),
       /**
@@ -89,22 +88,15 @@ const ConfigSchema = z.object({
     })
     .prefault({}),
   /**
-   * Claude Code launcher executables (`[[launcher]]` array tables). Each entry names an
-   * executable and the model-id globs its backend serves; births route to launchers via
-   * src/resume/launchers.ts. Empty (the default) → plain `claude`.
-   *
-   * `env` is the SINGLE SOURCE of a launcher's environment: `ccs launcher install` materializes
-   * it for the `~/.ccs/bin/claude` shim, and the birth path hands the same map to the spawned
-   * process. A value of `@file:<path>` names a file whose first line is the value, so a
-   * secret is referenced from config rather than copied into it. `clears` unsets inherited
-   * variables before `env` is applied — how `claude-native` stays a true gateway escape hatch.
+   * Machine-local launchers (`[[launcher]]` array tables), overriding the shared fleet by name.
+   * Births spawn `binary` with `clears` unset and `env` applied; see src/resume/launchers.ts.
+   * Empty with no shared fleet → plain `claude`.
    */
   launcher: z
     .array(
       z.object({
         name: z.string().min(1),
         binary: z.string().min(1),
-        serves: z.array(z.string().min(1)).default(["*"]),
         env: z.record(z.string(), z.string()).default({}),
         clears: z.array(z.string().min(1)).default([]),
       }),

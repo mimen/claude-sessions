@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { constants, homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { constants } from "node:os";
 import type { Database } from "bun:sqlite";
 import { ensureDataDir, CATALOGUE_PATH, CATEGORY_REGISTRY_PATH, LOCATION_REGISTRY_PATH } from "../paths.ts";
 import { loadCategoryRegistry } from "../categories/registry.ts";
@@ -25,7 +24,7 @@ import {
   permissionModeValidationError,
   resolvePermissionMode,
 } from "../roles/permission-mode.ts";
-import { launcherEnvironment, type Launcher } from "./launchers.ts";
+import type { Launcher } from "./launchers.ts";
 import type { BirthModelId } from "./role-model-launch.ts";
 import {
   compileExactBirthRoute,
@@ -504,52 +503,21 @@ export function buildLaunchArgv(id: string, opts: NewSessionOpts, binary = "clau
   return argv;
 }
 
-/** Launcher overrides that force the stable shim and carry one-birth provenance to it. */
-export function launchEnvironmentOverrides(
-  opts: NewSessionOpts,
-  launcherEnv: Readonly<Record<string, string>>,
-): Readonly<Record<string, string>> {
-  const environment: Record<string, string> = { ...launcherEnv };
-  const shimDirectory = join(process.env.HOME ?? homedir(), ".ccs", "bin");
-  const pathEntries = (environment.PATH ?? process.env.PATH ?? "").split(delimiter).filter(
-    (entry) => entry.length > 0 && entry !== shimDirectory,
-  );
-  environment.PATH = [shimDirectory, ...pathEntries].join(delimiter);
-  // Empty values are treated as absent and cannot attribute descendants to the prior birth.
-  environment.CCS_CREATOR_KIND = "";
-  environment.CCS_CREATOR_REF = "";
-  if (opts.creatorKind) environment.CCS_LAUNCH_CREATOR_KIND = opts.creatorKind;
-  if (opts.creatorRef) environment.CCS_LAUNCH_CREATOR_REF = opts.creatorRef;
-  if (opts.parent) environment.CCS_LAUNCH_PARENT_SESSION_ID = opts.parent;
-  return environment;
-}
-
 /**
- * Exact inline environment: preserve ordinary variables but remove all inherited birth claims.
- *
- * `unset` is the launcher's `clears`, applied to the INHERITED environment before its assignments.
- * An inline birth builds its environment from `process.env`, so without this a `--via
- * claude-native` birth from inside a gateway session would carry that session's ANTHROPIC_BASE_URL
- * straight into the "escape hatch" harness.
+ * Exact inline environment: the inherited environment minus the launcher's `clears` and any
+ * creator claim (which would attribute this birth's descendants to the prior birth), plus the
+ * launcher's `env`.
  */
-export function inlineLaunchEnvironment(
-  opts: NewSessionOpts,
-  launcherEnv: Readonly<Record<string, string>>,
-  unset: readonly string[] = [],
-): Readonly<Record<string, string>> {
-  const cleared = new Set(unset);
+export function inlineLaunchEnvironment(launcher: Launcher): Readonly<Record<string, string>> {
+  const cleared = new Set(launcher.clears);
   const environment: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
     if (key === "CCS_CREATOR_KIND" || key === "CCS_CREATOR_REF") continue;
-    if (key === "CCS_LAUNCH_CREATOR_KIND" || key === "CCS_LAUNCH_CREATOR_REF" || key === "CCS_LAUNCH_PARENT_SESSION_ID") continue;
     if (cleared.has(key)) continue;
     environment[key] = value;
   }
-  Object.assign(environment, launchEnvironmentOverrides(opts, launcherEnv));
-  delete environment.CCS_CREATOR_KIND;
-  delete environment.CCS_CREATOR_REF;
-  return environment;
+  return { ...environment, ...launcher.env };
 }
 
 /**
@@ -754,14 +722,6 @@ export function newSession(args: string[]): number {
     return 2;
   }
   const launcher: Launcher = resolvedRoute.value.launcher;
-  // Resolve the launcher's environment from the SAME compiled directives the shim's spec file is
-  // rendered from, and fail before an id is minted: a birth that cannot install its launcher's
-  // environment must not become a half-born catalogue row on the wrong backend.
-  const launcherEnv = launcherEnvironment(launcher);
-  if (!launcherEnv.ok) {
-    console.error(`ccs new-session: launcher "${launcher.name}": ${launcherEnv.error.message}`);
-    return 2;
-  }
   recordExactLaunch(opts, resolvedRoute.value.exact);
 
   // Explicit identity births must reject before an id is minted or a catalogue row is created.
@@ -812,7 +772,7 @@ export function newSession(args: string[]): number {
   try {
     const result = Bun.spawnSync(argv, {
       cwd,
-      env: { ...inlineLaunchEnvironment(opts, launcherEnv.value.assign, launcherEnv.value.unset) },
+      env: { ...inlineLaunchEnvironment(launcher) },
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",

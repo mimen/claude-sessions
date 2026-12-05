@@ -25,7 +25,7 @@ import { openIndex } from "../index/schema.ts";
 import { expandSessionId, sessionById } from "../index/index.ts";
 import type { Database } from "bun:sqlite";
 import { getIdentity } from "./identities.ts";
-import { registerShimBirth, rename, setExistingSessionLifecycle, type SessionLifecycleAction } from "./commands.ts";
+import { rename, setExistingSessionLifecycle, type SessionLifecycleAction } from "./commands.ts";
 import { newSession } from "../resume/new-session.ts";
 import { destroyCommand, incognitoCommand } from "./destroy-command.ts";
 import { getAllCategoryAssignments, resolveEffectiveCategory } from "../categories/assignment.ts";
@@ -76,7 +76,6 @@ export async function sessionCommand(args: string[]): Promise<number> {
     case "destroy": return await destroyCommand(args.slice(1));
     case "incognito": return incognitoCommand(args.slice(1));
     case "new":      return newSession(args.slice(1));
-    case "shim-register": return doShimRegister(args.slice(1));
     case "--help":
     case "-h":
     case "help":     return usage(0);
@@ -210,40 +209,6 @@ function indexedSession(sessionId: string) {
   } finally {
     index.close();
   }
-}
-
-function doShimRegister(rest: string[]): number {
-  const { flags, bools } = parseFlags(rest);
-  const sessionId = flags["session-id"] ?? randomUUID();
-  if (!SESSION_ID_RE.test(sessionId)) {
-    console.error(`ccs session shim-register: invalid session id: ${sessionId}`);
-    return 2;
-  }
-  const expectedParentSessionId = flags["parent-session-id"];
-  if (expectedParentSessionId && !SESSION_ID_RE.test(expectedParentSessionId)) {
-    console.error(`ccs session shim-register: invalid parent session id: ${expectedParentSessionId}`);
-    return 2;
-  }
-  const result = registerShimBirth(
-    sessionId,
-    flags.cwd,
-    bools.has("require-existing"),
-    expectedParentSessionId,
-  );
-  if (!result.ok) {
-    console.error(`ccs session shim-register: ${result.error.message}`);
-    return 1;
-  }
-  if (result.value.status === "missing") {
-    console.error(`ccs session shim-register: managed session does not exist: ${sessionId}`);
-    return 3;
-  }
-  if (result.value.status === "mismatch") {
-    console.error(`ccs session shim-register: managed session mismatch: ${result.value.reason}`);
-    return 4;
-  }
-  console.log(sessionId);
-  return 0;
 }
 
 function doAdopt(rest: string[]): number {

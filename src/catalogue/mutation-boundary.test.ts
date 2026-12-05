@@ -183,7 +183,7 @@ test("SQL scanner does not infer mutable or runtime-computed table names", () =>
 test("repository scan includes TypeScript entrypoints and excludes shell binaries", () => {
   const files = repositoryFiles().map(repoPath);
   expect(files).toContain("bin/ccs");
-  expect(files).not.toContain("bin/ccs-claude-shim");
+  expect(files).not.toContain("bin/ccs-launch");
 });
 
 test("the deleted catalogue db barrel cannot be imported from source, tests, or scripts", () => {
