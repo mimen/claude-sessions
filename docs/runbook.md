@@ -25,15 +25,8 @@ and the tool owns migrating it. A behavior problem is the tool.
 
 ## Session births
 
-Every interactive `claude` runs through the shim at `~/.ccs/bin/claude`, installed by
-`ccs launcher install`. The shim registers the birth with `ccs session shim-register`, applies one
-launcher's environment, and execs the raw binary.
+Plain `claude` launches are not registered at birth; `ccs reindex` catalogues them from the store.
 
-- **A human launch** gets a fresh session id and registers as an unclassified top-level session. A
-  registration failure warns and still launches.
-- **A nested launch** (one that inherits `CLAUDE_CODE_SESSION_ID`) must come from
-  `ccs session new --child-of .`. The shim exits 2 for an unmanaged nested launch, and for a managed one
-  whose reservation it cannot verify.
 - **A managed birth** is `ccs session new … --print-id` (reserve, then run
   `claude --session-id <id>` yourself) or `ccs session new … --inline` (launch in this terminal).
   Without either flag it exits 2 before minting an id.
@@ -54,6 +47,4 @@ daemon.
 | Symptom | Likely cause | Action |
 |---|---|---|
 | `ccs ls` misses a recent session | the index has not refreshed yet | `ccs reindex` |
-| A nested `claude` exits 2 with "nested persistent launch requires…" | the launch inherited a parent session id without a reservation | Reserve it with `ccs session new --child-of . --print-id`, then launch with `--session-id` |
-| A session launched on the wrong backend | launcher drift or a stale generated file | `ccs doctor launcher`, then `ccs launcher install` |
-| A model shows the wrong context window | a declaration drifted from `models.toml` | `ccs doctor models` |
+| `ccs session new` fails with `unknown launcher` | the location's `default_harness` is missing from the launcher fleet | Add it to `~/.ccs/launchers.toml` or fix the location |

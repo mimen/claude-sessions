@@ -8,10 +8,9 @@ aliases: [ccs]
 `ccs` is a single-machine session catalogue for Claude Code. It indexes every session on the
 host, records managed session birth (who launched what, on which model and harness, under which
 causal parent), and keeps a catalogue with an Active/Parked/Saved/Done lifecycle and per-session
-cost accounting. It also owns the `claude` launcher shim and cluster and role orchestration. The
+cost accounting. It also owns cluster and role orchestration. The
 consumer is Milad on his own machines, not a public or multi-tenant product. Much of the agent
-fleet depends on it: the shim registers every Claude session, and `ccs session new` is the
-sanctioned way agents reserve one.
+fleet depends on it: `ccs session new` is the sanctioned way agents reserve a session.
 
 ## Components
 
@@ -19,7 +18,7 @@ Two, in one repository. The `ccs` CLI is the hub; the others drive it.
 
 | Component | Path | What it is | Surfaces | Stack |
 |---|---|---|---|---|
-| `ccs` CLI and engine | `src/`, `bin/`, `package.json` | TypeScript on Bun. Indexing, catalogue, cost, the launcher shim, cluster and role orchestration. Sole writer of the SQLite caches. | cli, backend-data | ts, shell, sqlite, bun |
+| `ccs` CLI and engine | `src/`, `bin/`, `package.json` | TypeScript on Bun. Indexing, catalogue, cost, cluster and role orchestration. Sole writer of the SQLite caches. | cli, backend-data | ts, shell, sqlite, bun |
 | Catalogue-refresh LaunchAgent | `scripts/launchd/` | One macOS LaunchAgent that runs `ccs reindex` on an interval, plus its installer. The only unattended component. | resident, configuration | shell, bun, launchd |
 
 `docs/` is not a component. It holds 100 ADRs, `CONTEXT.md`, `docs/GLOSSARY.md`, and
@@ -30,15 +29,13 @@ Two, in one repository. The `ccs` CLI is the hub; the others drive it.
 ```mermaid
 flowchart LR
   LA["catalogue-refresh LaunchAgent<br/>scripts/launchd/"] -->|"ccs reindex"| CLI
-  SHIM["claude shim<br/>bin/ccs-claude-shim"] -->|"ccs session shim-register"| CLI
   CLI["ccs CLI + engine<br/>src/, bin/"] -->|"writes"| DB[("~/.ccs/cache<br/>index.db, catalogue.db")]
   DB -->|"read-only"| EXT["external readers"]
 ```
 
 The CLI is the only writer of the two SQLite caches, so the TypeScript side owns schema and
 migrations. External readers open `~/.ccs/cache/index.db` read-only. The LaunchAgent and the
-usage menu-bar app are scheduled and polling callers of the same CLI. The shim is installed as
-`~/.ccs/bin/claude` by `ccs launcher install` and runs in front of every interactive `claude`.
+usage menu-bar app are scheduled and polling callers of the same CLI.
 
 ## What the components share
 

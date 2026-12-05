@@ -6,7 +6,7 @@ Architecture and rollout record: [mandatory-session-admission.html](./mandatory-
 
 ## Core rule
 
-Every **persistent Claude Code process** must be born through a CCS-managed path. Do not launch a nested persistent `claude`, `claudex`, `claude-native`, or `claude-gpt` process directly.
+Every **persistent Claude Code process** must be born through a CCS-managed path. Do not launch a nested persistent `claude` process directly.
 
 Non-persistent API/inference calls are not sessions and remain outside this contract.
 
@@ -133,14 +133,11 @@ Agents and automations must not create persistent children with:
 
 ```bash
 claude ...
-claudex ...
-claude-native ...
-claude-gpt ...
 ```
 
 They must not launch nested Claude/GPT harnesses without a reservation, invent parent IDs, or assign `creator_kind` directly.
 
-The installed shim blocks obvious unmanaged nested launches. Uncommon bypasses remain visible through the integrity doctor rather than being silently hidden or deleted.
+Nothing blocks an unmanaged nested launch at exec time. Such launches stay visible through `ccs doctor sessions` rather than being hidden or deleted.
 
 ## Visibility and lifecycle
 
