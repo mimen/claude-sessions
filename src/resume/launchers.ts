@@ -88,6 +88,15 @@ export function effectiveLaunchers(config: Config): Result<Launcher[]> {
     ...shared.value.map((entry) => overrides.get(entry.name) ?? entry),
     ...config.launcher.filter((entry) => !sharedNames.has(entry.name)),
   ];
+  for (const entry of merged) {
+    const secret = Object.entries(entry.env).find(([, value]) => value.startsWith("@file:"));
+    if (secret) {
+      return err(new Error(
+        `launcher "${entry.name}" env ${secret[0]} uses @file:, which ccs no longer resolves; ` +
+          "move it to Claude Code settings (apiKeyHelper) and remove it from the fleet",
+      ));
+    }
+  }
   const launchers = launchersFrom(merged);
   if ("error" in launchers) return err(new Error(launchers.error));
   return ok(launchers);

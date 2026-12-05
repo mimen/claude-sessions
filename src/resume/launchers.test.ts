@@ -75,6 +75,14 @@ describe("effectiveLaunchers", () => {
     expect(effectiveLaunchers(configWith(null))).toEqual({ ok: true, value: [...DEFAULT_LAUNCHERS] });
   });
 
+  test("an @file: env value fails loud instead of passing the literal through", () => {
+    const fleet = effectiveLaunchers(configWith(
+      'version = 1\n[[launcher]]\nname = "claudex"\nbinary = "claude"\n[launcher.env]\nANTHROPIC_AUTH_TOKEN = "@file:~/.key"\n',
+    ));
+    expect(fleet.ok).toBe(false);
+    if (!fleet.ok) expect(fleet.error.message).toContain("ANTHROPIC_AUTH_TOKEN");
+  });
+
   test("an invalid shared fleet fails loud", () => {
     expect(effectiveLaunchers(configWith("version = 2\n")).ok).toBe(false);
   });
