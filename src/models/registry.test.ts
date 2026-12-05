@@ -3,7 +3,6 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  allowlist,
   birthModelIds,
   claudeCodeDeclaration,
   familyOf,
@@ -11,9 +10,7 @@ import {
   liveModel,
   launcherNames,
   loadModelRegistry,
-  pickerRows,
   priceFor,
-  slots,
   type ModelRegistry,
 } from "./registry.ts";
 import { unregisteredRoleModelIds } from "../resume/role-model-launch.ts";
@@ -59,8 +56,8 @@ max_context = 921000
 test("the shipped registry loads and names its launchers", () => {
   const registry = fixture();
   expect(launcherNames(registry)).toEqual(["claudex", "claude-native"]);
-  expect(slots(registry, "claudex")?.max_context).toBe(921000);
-  expect(slots(registry, "claude-native")).toBeNull();
+  expect(registry.slots.claudex?.max_context).toBe(921000);
+  expect(registry.slots["claude-native"]).toBeUndefined();
   expect(isMarkerLauncher(registry, "claudex")).toBe(true);
   expect(isMarkerLauncher(registry, "claude-native")).toBe(false);
 });
@@ -86,35 +83,8 @@ test("Claude 5 rows carry the marker on claudex and stay bare on claude-native",
   expect(claudeCodeDeclaration(registry, "claude-opus-5[1m][1m]", "claudex")).toBe("claude-opus-5[1m]");
 });
 
-test("GPT picker rows carry no behavesAs and a behaves_as family carries its donor", () => {
-  const registry = fixture();
-  const rows = pickerRows(registry, "claudex");
-  const gpt = rows.filter((row) => row.model.startsWith("gpt-"));
-  expect(gpt.length).toBeGreaterThan(0);
-  for (const row of gpt) expect(row.behavesAs).toBeUndefined();
-  for (const row of rows.filter((entry) => entry.model.startsWith("glm-"))) {
-    expect(row.behavesAs).toBeUndefined();
-  }
-  const grok = rows.find((row) => row.model === "grok-4.6");
-  expect(grok?.behavesAs).toBe("claude-sonnet-5");
-});
-
-test("a launcher's picker and allowlist carry only the models that launcher hosts", () => {
-  const registry = fixture();
-  expect(allowlist(registry, "claude-native")).toEqual([
-    "claude-fable-5-1",
-    "claude-opus-5",
-    "claude-sonnet-5",
-    "claude-haiku-4-5-20251001",
-  ]);
-  expect(pickerRows(registry, "claude-native").map((row) => row.model)).toEqual([
-    "claude-fable-5-1",
-    "claude-opus-5",
-    "claude-sonnet-5",
-  ]);
-  // A compatibility row declares no launchers, so it is never generated into an active surface.
-  expect(allowlist(registry, "claudex")).not.toContain("claude-fable-5");
-  expect(birthModelIds(registry)).toContain("claude-fable-5");
+test("a compatibility row stays birth-eligible", () => {
+  expect(birthModelIds(fixture())).toContain("claude-fable-5");
 });
 
 test("an envelope family that sets behaves_as fails validation", () => {
@@ -217,10 +187,9 @@ test("a switched-off subscription leaves every active surface but still prices i
   const loaded = loadInline(SWITCHED.replace("ENABLED", "false"));
   if (!loaded.ok) throw loaded.error;
   const registry = loaded.value;
-  expect(allowlist(registry, "claudex")).toEqual(["grok-4.7"]);
-  expect(pickerRows(registry, "claudex").map((row) => row.model)).toEqual(["grok-4.7"]);
+  expect(registry.model.map((model) => model.id)).toEqual(["grok-4.7"]);
   expect(birthModelIds(registry)).toEqual(["grok-4.7"]);
-  expect(slots(registry, "claudex")?.sonnet).toBe("grok-4.7(high)");
+  expect(registry.slots.claudex?.sonnet).toBe("grok-4.7(high)");
   expect(liveModel(registry, "gpt-5.6-sol(medium)")).toBe("grok-4.7(medium)");
   expect(priceFor(registry, "gpt-5.6-sol")).toEqual({ input: 5, output: 30 });
 });
@@ -228,8 +197,8 @@ test("a switched-off subscription leaves every active surface but still prices i
 test("switching the subscription back on restores it unchanged", () => {
   const loaded = loadInline(SWITCHED.replace("ENABLED", "true"));
   if (!loaded.ok) throw loaded.error;
-  expect(allowlist(loaded.value, "claudex")).toEqual(["gpt-5.6-sol", "grok-4.7"]);
-  expect(slots(loaded.value, "claudex")?.sonnet).toBe("gpt-5.6-sol(high)");
+  expect(loaded.value.model.map((model) => model.id)).toEqual(["gpt-5.6-sol", "grok-4.7"]);
+  expect(loaded.value.slots.claudex?.sonnet).toBe("gpt-5.6-sol(high)");
 });
 
 test("a slot on a switched-off model with no substitute refuses to load", () => {

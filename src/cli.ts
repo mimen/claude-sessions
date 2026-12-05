@@ -83,7 +83,7 @@ Sessions (ephemeral, per-run):
            --model <canonical-model-id> (derives launcher; cannot combine with --via)
            --pr-repo owner/repo --pr-number 123 --gus-work W-...
            --incognito (born hidden: no listing, never quoted into another session)
-           --via <launcher> (legacy policy-less launcher selection, e.g. claude-native)
+           --via <launcher> (policy-less launcher selection from the launcher fleet)
            role.toml model policy: canonical IDs compile launcher + --model; it rejects --via/--model
   ccs session incognito [<id>|.] [--off]          Hide from every listing; never quoted elsewhere
   ccs session destroy <id|.> [--confirm <id>]     IRREVERSIBLE erase of the session and its subtree

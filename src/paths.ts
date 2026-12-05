@@ -27,15 +27,13 @@ export const CATEGORY_REGISTRY_PATH = () =>
 export const HOST_REGISTRY_PATH = () => join(runtimeRoot(), "hosts.toml");
 /**
  * Shared launcher fleet, normally a link to the git-backed vault copy. Machine-local
- * `[[launcher]]` entries in config.toml still override it by name, so a host keeps its own facts
- * (a binary that is not installed here) while the canonical fleet stays versioned and backed up.
+ * `[[launcher]]` entries in config.toml override it by name.
  */
 export const LAUNCHER_REGISTRY_PATH = () => join(runtimeRoot(), "launchers.toml");
 /**
  * Shared model registry, normally a link to the git-backed vault copy. It is the only place a
  * model's id, family, context window, launcher membership, label, colour, price and birth
- * eligibility are written; ccs reads it, `ccs launcher install` generates from it, and
- * `ccs doctor models` refuses anything that disagrees with it.
+ * eligibility are written; ccs reads it for pricing, labels and birth routing.
  */
 export const MODEL_REGISTRY_PATH = () => join(runtimeRoot(), "models.toml");
 export const DB_PATH = () => join(DATA_DIR(), "index.db");

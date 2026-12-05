@@ -1,7 +1,7 @@
 {
   "name": "claude-sessions",
   "version": "0.1.0",
-  "description": "ccs: the Claude Code session catalogue, launcher shim, and usage reporter.",
+  "description": "ccs: the Claude Code session catalogue.",
   "type": "module",
   "bin": {
     "ccs": "bin/ccs"

@@ -19,8 +19,7 @@
  *
  * A bare Fable/Opus/Sonnet id in a surface Claude Code reads directly short-circuits custom-model
  * handling and silently drops to 200K nominal, and `behavesAs` on a GPT row does the same thing
- * through the mapping. Both are data errors here, which is what lets `ccs doctor models` refuse
- * them instead of a human noticing a 180K effective window months later.
+ * through the mapping. Both are data errors here, so the registry refuses to load them.
  */
 import { readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
@@ -121,30 +120,11 @@ export type Subscription = z.infer<typeof SubscriptionSchema>;
 export type ModelFamilyRow = z.infer<typeof FamilySchema>;
 export type ModelRow = z.infer<typeof ModelSchema>;
 export type HistoricalModelRow = z.infer<typeof HistoricalSchema>;
-export type LauncherSlots = z.infer<typeof SlotsSchema>;
+type LauncherSlots = z.infer<typeof SlotsSchema>;
 export type ModelPrice = z.infer<typeof PriceSchema>;
 
 /** The schema version this build writes and understands. */
 export const MODEL_REGISTRY_VERSION = 1;
-
-/** One `/model` row: exactly the shape Claude Code's `modelPicker.options[]` takes. */
-export interface PickerRow {
-  readonly model: string;
-  readonly label: string;
-  readonly description?: string;
-  readonly behavesAs?: string;
-}
-
-/** The tier slots a launcher's environment carries, as Claude Code environment keys. */
-export const SLOT_ENVIRONMENT_KEYS = {
-  fable: "ANTHROPIC_DEFAULT_FABLE_MODEL",
-  opus: "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  sonnet: "ANTHROPIC_DEFAULT_SONNET_MODEL",
-  haiku: "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-  subagent: "CLAUDE_CODE_SUBAGENT_MODEL",
-  max_context: "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-  auto_compact: "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
-} as const satisfies Readonly<Record<keyof LauncherSlots, string>>;
 
 function validate(registry: ModelRegistry, path: string): Result<ModelRegistry> {
   if (registry.version > MODEL_REGISTRY_VERSION) {
@@ -393,10 +373,9 @@ export function familyOf(registry: ModelRegistry, model: string): ModelFamilyRow
 /**
  * Which launchers apply their family's marker.
  *
- * A launcher earns a `[slots.<name>]` table precisely when it declares Claude Code's context
- * environment, and a marker is the per-model half of that same declaration. `claude-native` has no
- * table because it clears every override and lets Claude Code's own defaults stand, so a marker
- * there would be a client-side claim the process environment does not back.
+ * A launcher earns a `[slots.<name>]` table when its environment declares Claude Code's context
+ * window, and a marker is the per-model half of that declaration. A launcher with no table gets
+ * canonical ids.
  */
 export function isMarkerLauncher(registry: ModelRegistry, launcher: string): boolean {
   return Object.hasOwn(registry.slots, launcher);
@@ -428,65 +407,6 @@ export function claudeCodeDeclaration(
   const family = familyOf(registry, canonical);
   if (!family || family.accounting !== "marker") return canonical;
   return `${canonical}${family.marker ?? ""}`;
-}
-
-function hostedBy(model: ModelRow, launcher: string): boolean {
-  return model.launchers.includes(launcher);
-}
-
-/**
- * The `/model` rows a launcher offers.
- *
- * `behavesAs` rides only on a `behaves_as` family. On an `envelope` family it is the 200K
- * regression this registry exists to prevent: Claude Code adopts the donor's window and stops
- * honouring the launcher's `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
- */
-export function pickerRows(registry: ModelRegistry, launcher: string): readonly PickerRow[] {
-  const rows: PickerRow[] = [];
-  for (const model of registry.model) {
-    if (!model.picker || !hostedBy(model, launcher)) continue;
-    const family = familyOf(registry, model.id);
-    const behavesAs = family?.accounting === "behaves_as" ? family.behaves_as : undefined;
-    rows.push({
-      model: claudeCodeDeclaration(registry, model.id, launcher),
-      label: model.label,
-      ...(model.description ? { description: model.description } : {}),
-      ...(behavesAs ? { behavesAs } : {}),
-    });
-  }
-  return rows;
-}
-
-/**
- * The per-model auto-compact window each non-Claude model needs so Claude Code compacts at the
- * model's REAL window instead of the launcher's envelope.
- *
- * Claude Code 2.1.288+ reads `modelSettings.<id>.autoCompactWindow` per model and caps it at the
- * context window it assumes, so the setting can only lower a window, never raise one. That makes
- * the envelope (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`) the largest real window on the launcher and this
- * table the exact ceiling for every smaller one: Grok at 500K under a 1,050,000 GPT envelope.
- * Marker families are skipped because Claude Code knows a Claude id's window on its own, and a
- * `behaves_as` row keeps its donor for the effort slider while this entry corrects the window the
- * donor would otherwise lend. A model whose window already equals the envelope needs no entry.
- */
-export function modelWindows(registry: ModelRegistry, launcher: string): Readonly<Record<string, number>> {
-  const envelope = slots(registry, launcher)?.max_context;
-  if (envelope === undefined) return {};
-  const windows: Record<string, number> = {};
-  for (const model of registry.model) {
-    if (!hostedBy(model, launcher)) continue;
-    const family = familyOf(registry, model.id);
-    if (!family || family.accounting === "marker" || family.window >= envelope) continue;
-    windows[model.id] = family.window;
-  }
-  return windows;
-}
-
-/** Every active model a launcher hosts, picker row or not, in the spelling Claude Code accepts. */
-export function allowlist(registry: ModelRegistry, launcher: string): readonly string[] {
-  return registry.model
-    .filter((model) => hostedBy(model, launcher))
-    .map((model) => claudeCodeDeclaration(registry, model.id, launcher));
 }
 
 interface PrefixRow {
@@ -542,10 +462,6 @@ export function priceFor(
   return resolveByPrefix(registry, model, (row) => row.price);
 }
 
-export function labelOf(registry: ModelRegistry, model: string): string | null {
-  return resolveByPrefix(registry, model, (row) => row.label);
-}
-
 /** Canonical ids CCS accepts for a fresh managed birth, compatibility rows included. */
 export function birthModelIds(registry: ModelRegistry): readonly string[] {
   return registry.model.filter((model) => model.birth).map((model) => model.id);
@@ -558,13 +474,4 @@ export function activeDeclarationReplacements(registry: ModelRegistry): Readonly
     if (model.replaced_by !== undefined) replacements.set(model.id, model.replaced_by);
   }
   return replacements;
-}
-
-export function slots(registry: ModelRegistry, launcher: string): LauncherSlots | null {
-  return registry.slots[launcher] ?? null;
-}
-
-/** The rows every picker stars, in registry order: `picker = true` and not superseded. */
-export function pickerFavoriteIds(registry: ModelRegistry): readonly string[] {
-  return registry.model.filter((model) => model.picker && model.replaced_by === undefined).map((model) => model.id);
 }
